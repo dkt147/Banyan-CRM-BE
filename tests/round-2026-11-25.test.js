@@ -256,7 +256,7 @@ test("§3 day passes: purchase, half and full days, 409 when short, adjust, bala
   assert.equal(mail.status, 200, JSON.stringify(mail.json));
   assert.ok(mail.json.data.sentAt);
   assert.match(sentMail.at(-1), /Subject: Your Banyan day pass balance/);
-  assert.match(textOf(sentMail.at(-1)), /You have 0 days left on your Banyan Workspace day pass\. Your last visit was on \d{1,2} Nov\. See you soon!/);
+  assert.match(textOf(sentMail.at(-1)), /You have 0 days left on your Banyan Workspace day pass\. Your last visit was on \d{1,2} [A-Z][a-z]{2}\. See you soon!/);
   assert.equal((await dp(noMail, "/email-balance", { method: "POST", body: {} })).json.code, "NO_EMAIL");
   assert.ok(await M.Activity.exists({ contactId: mia._id, type: "email", subject: "Your Banyan day pass balance" }));
   assert.ok(await M.Activity.exists({ contactId: mia._id, type: "email", subject: "Your Banyan day pass is running low" }));

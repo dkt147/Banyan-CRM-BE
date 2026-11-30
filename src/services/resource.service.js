@@ -9,6 +9,7 @@ export function createResourceService(Model, config = {}) {
     createdByField = null,
     softDeleteField = null,
     validate = null, // optional (payload, existingDoc | null) => throws AppError
+    afterChange = null, // optional async (workspaceId, { before, after, userId, action }) after a write
   } = config;
   function base(workspaceId) {
     return { workspaceId };
@@ -56,7 +57,9 @@ export function createResourceService(Model, config = {}) {
     const data = { ...payload, workspaceId };
     if (ownerField && !data[ownerField]) data[ownerField] = userId;
     if (createdByField) data[createdByField] = userId;
-    return Model.create(data);
+    const doc = await Model.create(data);
+    if (afterChange) await afterChange(workspaceId, { before: null, after: doc.toObject(), userId, action: "create" });
+    return doc;
   }
   async function update(workspaceId, id, userId, payload) {
     const forbidden = new Set(["_id", "workspaceId", "createdAt", "updatedAt"]);
@@ -65,10 +68,11 @@ export function createResourceService(Model, config = {}) {
       Object.entries(payload).filter(([k]) => !forbidden.has(k)),
     );
     if (createdByField) delete patch[createdByField];
-    if (validate) {
-      const existing = await Model.findOne({ _id: id, ...base(workspaceId) }).lean();
+    let existing = null;
+    if (validate || afterChange) {
+      existing = await Model.findOne({ _id: id, ...base(workspaceId) }).lean();
       if (!existing) throw new AppError("Resource not found.", 404, "NOT_FOUND");
-      validate(patch, existing);
+      if (validate) validate(patch, existing);
     }
     const doc = await Model.findOneAndUpdate(
       { _id: id, ...base(workspaceId) },
@@ -76,17 +80,21 @@ export function createResourceService(Model, config = {}) {
       { new: true, runValidators: true },
     );
     if (!doc) throw new AppError("Resource not found.", 404, "NOT_FOUND");
+    if (afterChange) await afterChange(workspaceId, { before: existing, after: doc.toObject(), userId, action: "update" });
     return doc;
   }
-  async function remove(workspaceId, id) {
+  async function remove(workspaceId, id, userId = null) {
     const doc = await Model.findOne({ _id: id, ...base(workspaceId) });
     if (!doc) throw new AppError("Resource not found.", 404, "NOT_FOUND");
+    const before = afterChange ? doc.toObject() : null;
     if (softDeleteField) {
       doc[softDeleteField] = true;
       await doc.save();
+      if (afterChange) await afterChange(workspaceId, { before, after: doc.toObject(), userId, action: "remove" });
       return doc;
     }
     await doc.deleteOne();
+    if (afterChange) await afterChange(workspaceId, { before, after: null, userId, action: "remove" });
     return doc;
   }
   return { list, get, create, update, remove };

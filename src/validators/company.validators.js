@@ -39,8 +39,13 @@ export const createCompanySchema = z.object({
 
 export const updateCompanySchema = createCompanySchema
   .extend({
-    // Monthly meeting room credits in hours (1 credit = 1 hour); 0 = none.
-    meetingRoomCreditHours: z.number().int("Credits are whole hours.").min(0).max(200),
+    // Monthly meeting room credits in hours (1 credit = 1 hour); 0 = none. Half-hour steps, since
+    // membership meeting-room hours (round 30 Nov) can be halves and several memberships add up.
+    meetingRoomCreditHours: z
+      .number()
+      .min(0)
+      .max(5000)
+      .refine((h) => Number.isInteger(h * 2), "Credits are in half-hour steps."),
   })
   .partial();
 

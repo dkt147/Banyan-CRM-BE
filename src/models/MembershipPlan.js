@@ -18,6 +18,7 @@ const schema = new mongoose.Schema(
       default: "monthly",
     },
     features: [String],
+    meetingRoomHours: { type: Number, default: 0, min: 0 }, // meeting-room hours per month (round 30 Nov)
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true },

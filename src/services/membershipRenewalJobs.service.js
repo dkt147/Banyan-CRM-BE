@@ -9,7 +9,7 @@ import { Task } from "../models/Task.js";
 import { Integration } from "../models/Integration.js";
 import { Template } from "../models/Template.js";
 import { looksLikeHtml } from "../utils/mail.js";
-import { sendWorkspaceEmail } from "./mail.service.js";
+import { sendCustomerEmail } from "./mail.service.js";
 import { renderString, templateValues } from "./template.service.js";
 
 let running = false;
@@ -23,7 +23,8 @@ async function sendRenewalEmail(workspaceId, contact, days, endDate) {
   if (template) {
     const values = { ...templateValues({ contact }), endDate: endLabel, daysLeft: String(days) };
     const isHtml = looksLikeHtml(template.body);
-    return sendWorkspaceEmail(workspaceId, {
+    return sendCustomerEmail(workspaceId, {
+      contact, trigger: "membership_renewal_reminder",
       to: contact.email,
       subject: renderString(template.subject, values).replace(/[\r\n]+/g, " "),
       ...(isHtml ? { html: renderString(template.body, values, { html: true }) } : { text: renderString(template.body, values) }),
@@ -31,7 +32,8 @@ async function sendRenewalEmail(workspaceId, contact, days, endDate) {
     });
   }
   const name = `${contact.firstName || ""} ${contact.lastName || ""}`.trim();
-  return sendWorkspaceEmail(workspaceId, {
+  return sendCustomerEmail(workspaceId, {
+    contact, trigger: "membership_renewal_reminder",
     to: contact.email,
     subject: "Banyan Virtual Office agreement renewal",
     text: `Dear ${name || "customer"},\n\nThis is a reminder that your Banyan Virtual Office agreement is due to end on ${endLabel}. Please contact the Banyan team to discuss renewal.\n\nKind regards,\nBanyan Workspace`,
@@ -56,7 +58,7 @@ export async function runMembershipRenewalJobs() {
       if (membership.metadata?.[marker]) continue;
       const plan = membership.planId ? await MembershipPlan.findById(membership.planId).select("name type").lean() : null;
       const isVirtualOffice = /virtual\s*office/i.test(`${plan?.name || ""} ${membership.metadata?.productType || ""} ${membership.notes || ""}`);
-      const contact = await Contact.findOne({ _id: membership.contactId, workspaceId: membership.workspaceId }).select("firstName lastName email").lean();
+      const contact = await Contact.findOne({ _id: membership.contactId, workspaceId: membership.workspaceId }).select("firstName lastName email companyId").lean();
       if (!contact) continue;
       if (isVirtualOffice) {
         if (!contact.email) continue;

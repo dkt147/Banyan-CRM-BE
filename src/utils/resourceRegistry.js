@@ -27,7 +27,8 @@ import { AuditLog } from "../models/AuditLog.js";
 import { Resource } from "../models/Resource.js";
 import { Form } from "../models/Form.js";
 import { createResourceService } from "../services/resource.service.js";
-import { validateMembership } from "./membershipValidation.js";
+import { validateMembership, validateMembershipPlan } from "./membershipValidation.js";
+import { syncAllowanceForMembership } from "../services/membershipAllowance.service.js";
 const defs = {
   companies: [
     Company,
@@ -187,6 +188,7 @@ const defs = {
       searchable: ["name", "type"],
       filters: ["isActive", "billingInterval"],
       sortFields: ["createdAt", "name"],
+      validate: validateMembershipPlan,
     },
   ],
   memberships: [
@@ -197,6 +199,7 @@ const defs = {
       sortFields: ["renewalAt", "createdAt"],
       populate: ["contactId", "companyId", "planId"],
       validate: validateMembership,
+      afterChange: (workspaceId, change) => syncAllowanceForMembership(workspaceId, change),
     },
   ],
   checkIns: [

@@ -368,7 +368,8 @@ const day = (() => {
 const month = day.slice(0, 7);
 
 test("§5 credits: allowance, credit booking, insufficient credits, clash, cancel refunds, adjust, overview", { skip }, async () => {
-  assert.equal((await api(`/companies/${ids.company}`, { method: "PATCH", body: { meetingRoomCreditHours: 250 } })).status, 400);
+  assert.equal((await api(`/companies/${ids.company}`, { method: "PATCH", body: { meetingRoomCreditHours: 5001 } })).status, 400);
+  assert.equal((await api(`/companies/${ids.company}`, { method: "PATCH", body: { meetingRoomCreditHours: 2.25 } })).status, 400, "half-hour steps only");
   assert.equal((await api(`/companies/${ids.company}`, { method: "PATCH", body: { meetingRoomCreditHours: 4 } })).status, 200);
 
   const book = (body, as = "admin") => api("/room-bookings/credit-booking", { method: "POST", as, body: { room: "small", date: day, start: "10:00", hours: 3, contactId: String(ids.contact), notes: "TEST credit", ...body } });

@@ -21,6 +21,20 @@ function toDate(value, key) {
   return d;
 }
 
+/** meetingRoomHours (round 30 Nov, A1): 0 to 500 in half-hour steps. Numeric strings are accepted. */
+function checkMeetingRoomHours(payload) {
+  if (!has(payload, "meetingRoomHours")) return;
+  const raw = payload.meetingRoomHours;
+  const h = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  if (typeof h !== "number" || !Number.isFinite(h) || h < 0 || h > 500 || !Number.isInteger(h * 2))
+    throw fail("Meeting room hours must be a number from 0 to 500.");
+}
+
+/** /membership-plans create and update (round 30 Nov, A1). */
+export function validateMembershipPlan(payload = {}) {
+  checkMeetingRoomHours(payload);
+}
+
 export function validateMembership(payload = {}, existing = null) {
   if (has(payload, "seats")) {
     const n = typeof payload.seats === "string" && payload.seats.trim() !== "" ? Number(payload.seats) : payload.seats;
@@ -31,6 +45,7 @@ export function validateMembership(payload = {}, existing = null) {
     const v = typeof payload.monthlyValue === "string" && payload.monthlyValue.trim() !== "" ? Number(payload.monthlyValue) : payload.monthlyValue;
     if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw fail("Monthly value must be 0 or more.");
   }
+  checkMeetingRoomHours(payload);
   if (!["startAt", "renewalAt", "endAt"].some((k) => has(payload, k))) return;
   const pick = (k) => toDate(has(payload, k) ? payload[k] : existing?.[k], k);
   const start = pick("startAt");

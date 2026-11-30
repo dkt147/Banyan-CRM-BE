@@ -5,7 +5,7 @@
  *  - purchase (+), redeem (-0.5 / -1, never below 0), adjust (admin, +/-, note required), refund (+).
  *  - Balance email on demand; low-balance email after a redeem that leaves <= 5 days, at most once a
  *    Hong Kong day per contact, never for TEST contacts, and never failing the redeem.
- *  - Emails go through the workspace Gmail (sendWorkspaceEmail) and are logged on the contact timeline.
+ *  - Emails go through the workspace Gmail (sendCustomerEmail): saved on the Emails tab with the Gmail id and logged on the timeline.
  * Writes for one contact run one at a time in this process, so two clicks can't overdraw.
  */
 import mongoose from "mongoose";
@@ -15,7 +15,7 @@ import { DayPassAccount } from "../models/DayPassAccount.js";
 import { DayPassEntry } from "../models/DayPassEntry.js";
 import { AppError } from "../utils/AppError.js";
 import { hkToday, parseHkDate } from "../utils/hkTime.js";
-import { sendWorkspaceEmail } from "./mail.service.js";
+import { sendCustomerEmail } from "./mail.service.js";
 
 export const LOW_THRESHOLD = 5;
 const MAX_ENTRIES = 200;
@@ -188,10 +188,11 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
-async function logEmail(workspaceId, contact, subject, user, kind) {
+async function logEmail(workspaceId, contact, subject, user, kind, sent = null) {
   await Activity.create({
     workspaceId, userId: user._id, type: "email", contactId: contact._id, subject,
-    body: `Sent to ${contact.email}.`, occurredAt: new Date(), metadata: { trigger: kind, automatic: kind === "day_pass_low_balance" },
+    body: `Sent to ${contact.email}.`, occurredAt: new Date(),
+    metadata: { trigger: kind, automatic: kind === "day_pass_low_balance", gmailMessageId: sent?.id || undefined, messageId: sent?.message?._id || undefined },
   }).catch((error) => console.error("[day-pass] activity failed:", error.message));
 }
 
@@ -206,14 +207,14 @@ export async function emailDayPassBalance(workspaceId, contactId, user) {
   const mail = balanceEmail(contact, balance, account?.lastUsedDate);
   let sent;
   try {
-    sent = await sendWorkspaceEmail(workspaceId, { to: contact.email, ...mail, label: "Day pass balance email" });
+    sent = await sendCustomerEmail(workspaceId, { contact, to: contact.email, ...mail, label: "Day pass balance email", trigger: "day_pass_balance" });
   } catch (error) {
     throw new AppError(`The email couldn't be sent: ${String(error.message).slice(0, 200)}`, 502, "EMAIL_FAILED");
   }
   if (!sent) throw new AppError("Gmail isn't connected, so the email couldn't be sent. Connect it in Integrations.", 503, "EMAIL_NOT_CONFIGURED");
   const sentAt = new Date();
   await DayPassAccount.updateOne({ workspaceId, contactId: contact._id }, { $set: { lastBalanceEmailAt: sentAt } }, { upsert: true });
-  await logEmail(workspaceId, contact, mail.subject, user, "day_pass_balance");
+  await logEmail(workspaceId, contact, mail.subject, user, "day_pass_balance", sent);
   return { sentAt };
 }
 
@@ -226,10 +227,10 @@ async function sendLowBalanceEmail(workspaceId, contact, balance, user) {
     if (account?.lastLowBalanceEmailAt && hkToday(account.lastLowBalanceEmailAt) === hkToday())
       return { status: "skipped", reason: "Already sent today." };
     const mail = lowBalanceEmail(contact, balance);
-    const sent = await sendWorkspaceEmail(workspaceId, { to: contact.email, ...mail, label: "Day pass low balance email" });
+    const sent = await sendCustomerEmail(workspaceId, { contact, to: contact.email, ...mail, label: "Day pass low balance email", trigger: "day_pass_low_balance" });
     if (!sent) return { status: "failed", reason: "Gmail isn't connected." };
     await DayPassAccount.updateOne({ workspaceId, contactId: contact._id }, { $set: { lastLowBalanceEmailAt: new Date() } });
-    await logEmail(workspaceId, contact, mail.subject, user, "day_pass_low_balance");
+    await logEmail(workspaceId, contact, mail.subject, user, "day_pass_low_balance", sent);
     return { status: "sent" };
   } catch (error) {
     console.error("[day-pass] low balance email failed:", error.message);

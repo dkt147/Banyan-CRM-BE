@@ -33,7 +33,7 @@ export function makeResourceController(service) {
     remove: asyncHandler(async (req, res) =>
       res.json({
         success: true,
-        data: await service.remove(req.workspaceId, req.params.id),
+        data: await service.remove(req.workspaceId, req.params.id, req.user?._id),
       }),
     ),
   };

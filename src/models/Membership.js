@@ -28,6 +28,7 @@ const schema = new mongoose.Schema(
     monthlyValue: { type: Number, default: 0 },
     currency: { type: String, default: "HKD" },
     seats: { type: Number, default: 1 },
+    meetingRoomHours: { type: Number, default: 0, min: 0 }, // per month; prefilled from the plan (round 30 Nov)
     riskLevel: {
       type: String,
       enum: ["low", "medium", "high"],
