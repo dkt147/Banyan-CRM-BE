@@ -2,7 +2,7 @@
 
 For the CRM frontend agent and the owner. A, B, D and E are done.
 
-For C, the migration `20261130-venue-hire-stages` is written and dry-run against production. It has **not been applied**: the report below has one question on stage order first.
+**Update 2 Dec:** C is applied in production with the stage order you confirmed. Banyan's membership plans are added (migration `20261202-membership-plans`, applied). See the two sections below.
 
 ## A. Meeting-room hours
 
@@ -37,60 +37,72 @@ For C, the migration `20261130-venue-hire-stages` is written and dry-run against
 
 This is covered by a test as an operator. A random id returns an empty list. No server change was needed.
 
-## C. Venue Hire: merge "Quote" into "Quote Sent"
+## C. Venue Hire stages (applied 2 Dec)
 
-**Migration:** `20261130-venue-hire-stages`, in the pipeline with key `venue-hire` (the real key; there's one in production).
+**Migration:** `20261130-venue-hire-stages`, in the pipeline with key `venue-hire`.
 
-It uses direct database writes, so no automation, follow-up task (Quote Sent has one switched on) or email fires. It's idempotent: a second run moves nothing and changes nothing. In order, it:
-1. moves the deals on "Quote" to "Quote Sent", with one timeline Activity each: `Stage: Quote → Quote Sent (stages merged)`;
-2. deactivates "Quote" (`isActive: false`, not deleted);
-3. gives the active stages consecutive sort orders, with Quote Sent in Quote's place and the rest in their current order;
-4. sets "Deposit" to `isClosedWon: true` and probability 100, and unsets won on any other stage in this pipeline (there are none today).
+It uses direct database writes, so no automation, follow-up task or email fires. It's idempotent: a second run moves nothing and changes nothing. It:
+1. puts the active stages in the agreed order, with consecutive sort orders and the agreed probabilities;
+2. makes **Deposit Received** the only won stage (`isClosedWon: true`, probability 100), and turns won off everywhere else, including on "Deposit";
+3. deactivates **Quote**, **Agreement** and **Deposit** (`isActive: false`, not deleted);
+4. moves deals on those stages to their replacements: Quote → Quote Sent, Agreement → Agreement Signed, Deposit → Deposit Received. Each move gets one timeline Activity: `Stage: X → Y (stages merged)`.
 
-**Dry-run report** (production, 30 Nov; nothing written):
+The Quote Sent follow-up setting is left as it was (on, 3 days).
+
+**Production result** (`npm run migrate -- --apply`, 2 Dec; the dry run matched it exactly):
 
 ```
 pipeline "Venue Hire Pipeline"
-  would move 1 deal(s) from "Quote" to "Quote Sent":
-    - 3364: TEST QA deal focus
-  would deactivate "Quote"
-  sort order (old → new):
-    Enquiry                   0 → 0
-    Quote Sent                3 → 1
-    Availability Confirmed    1 → 2
-    Agreement                 2 → 3
-    Viewing                   2 → 4
-    Deposit                   3 → 5 [won]
-    Agreement Signed          4 → 6
-    Deposit Invoice Sent      5 → 7
-    Deposit Received          6 → 8
-    Event Confirmed           7 → 9
-    Quote                     1 → inactive
-  would set "Deposit": won, probability 45 → 100
+  moved 1 deal(s) from "Quote" to "Quote Sent":
+    - #3364: TEST QA deal focus
+  moved 0 deal(s) from "Agreement" to "Agreement Signed"
+  moved 0 deal(s) from "Deposit" to "Deposit Received"
+  deals moved in total: 1
+  stages (sort order old → new, probability old → new, won):
+    Enquiry                 0 → 0     0 →  10
+    Availability Confirmed  1 → 1     0 →  20
+    Viewing                 2 → 2     0 →  30
+    Quote Sent              3 → 3     0 →  40
+    Event Confirmed         7 → 4   100 →  60
+    Agreement Signed        4 → 5     0 →  70
+    Deposit Invoice Sent    5 → 6     0 →  80
+    Deposit Received        6 → 7     0 → 100   [won]
+    Quote                  deactivated
+    Agreement              deactivated
+    Deposit                deactivated, won off
 ```
 
-### Question before `--apply`: the pipeline holds two stage sets
+**Checked afterwards (read-only):**
+- #3364 is on Quote Sent, with its timeline Activity.
+- No task was created for it.
+- The migration is recorded as applied.
 
-The Venue Hire pipeline has two overlapping sets of active stages, both of which had duplicate sort orders:
+**C6:** `PATCH /deals/:id { stageId }` to the won stage (now Deposit Received) on an already-won deal is accepted (200; the deal stays won). Covered by a test.
 
-| | Stages |
-|---|---|
-| Older set | Enquiry (0), Quote (1), Agreement (2), Deposit (3, won) |
-| Newer set | Availability Confirmed (1), Viewing (2), Quote Sent (3), Agreement Signed (4), Deposit Invoice Sent (5), Deposit Received (6), Event Confirmed (7, probability 100) |
+## Membership plans (added 2 Dec)
 
-That's why Quote Sent showed 7th. Keeping the current order, as the brief asks, gives the order above. In it:
-- Quote Sent comes before Availability Confirmed and Viewing;
-- **Deposit (the won stage) sits 6th, before Agreement Signed, Deposit Invoice Sent and Deposit Received**;
-- "Agreement" / "Agreement Signed" and "Deposit" / "Deposit Received" look like duplicates.
+**Migration:** `20261202-membership-plans`. It ran as a dry run first, then was applied in production.
 
-All deals are on Enquiry today, apart from the one TEST deal on Quote, so cleaning this up now is cheap. Please choose one:
+- **What it creates:** each plan below, unless a plan with the same name already exists. The name match ignores case and treats "-" and "–" as the same. Existing plans are never changed; the inactive "TEST QA plan" stays as it is.
+- **Defaults:** currency HKD, `billingInterval: monthly`, `isActive: true`.
+- **Descriptions:** from banyanworkspace.com (the coworking-desks, virtual-office and serviced-offices pages).
 
-- **(a) Apply as reported.** Only the Quote merge, sort orders and Deposit at 100%.
-- **(b) Give me the order you want.** For example: Enquiry, Availability Confirmed, Viewing, Quote Sent, Agreement Signed, Deposit Invoice Sent, Deposit (won), Event Confirmed. Then say which duplicates to deactivate too (Agreement? Deposit Received?). Should Event Confirmed stay after the won stage?
+| Plan | Type | HK$ / month | Meeting room h | Description |
+|---|---|---|---|---|
+| Hot Desk – Part time | membership | 2488 | 1 | Up to 14 days a month, 1 h meeting room, 200 prints, mail handling |
+| Hot Desk – Full time | membership | 3288 | 1 | Unlimited 24/7 access, 1 h meeting room, 200 prints, mail handling, month to month |
+| Dedicated Desk | membership | 4000 | 4 | Your own desk with a lockable drawer, unlimited 24/7 access, 4 h meeting room, 200 prints, mail handling |
+| Virtual Office – Address | virtual_office | 200 | 0 | Registered business address, mail receiving and alerts, scan, pickup or courier forwarding |
+| Virtual Office – Business | virtual_office | 800 | 0 | Everything in Address, plus a dedicated local number and call handling (forwarding, transfers, alerts) |
+| Virtual Office – Presence | virtual_office | 1588 | 4 | Everything in Business, plus 4 h meeting room a month and priority front-desk support |
+| Private Office | private_office | 0 | 0 | Private suite with 24/7 access, meeting room allowance, mail handling and business address. Price and hours are set on each membership |
 
-I'll run `npm run migrate -- --apply` once you've answered.
+**Result:** 7 created, 0 skipped. Production has one workspace, "Banyan Workspace".
 
-**C6:** `PATCH /deals/:id { stageId }` to the won stage on an already-won deal is accepted (200; the deal stays won). Covered by a test.
+**Notes:**
+- The site has no published price or hours for private offices, which is why both are 0 on the plan.
+- The site gives no meeting-room hours for the Virtual Office Address and Business tiers, so both are 0.
+- **Renewal emails:** the renewal job emails the customer directly when the plan name contains "Virtual Office", 60 and 30 days before the end or renewal date. All three Virtual Office plans match. Memberships on the other plans create a renewal task for staff instead.
 
 ## D. Day pass emails (no change)
 
@@ -119,9 +131,10 @@ No scheduled job sends them. The jobs are renewal reminders, the Google and Gmai
 - **New:** `tests/round-2026-11-30.test.js` covers:
   - A: validation, the allowance sync for team and freelancer holders, cancel / delete / move, and the timeline subjects;
   - B: the filter as an operator;
-  - C: dry run writes nothing; apply moves quietly, creates no task, numbers the sort orders, sets Deposit to 100 and is idempotent; plus C6;
+  - C: dry run writes nothing; apply runs all three merges quietly (no task), sets the agreed order and probabilities, makes Deposit Received the only won stage, keeps the follow-up setting and is idempotent; plus C6;
+  - plans: creates the plans, skips existing names (case and dash variants), leaves existing plans untouched, and is idempotent;
   - E: day pass and renewal emails create a Conversation and Message with the Gmail id.
 - **Updated:**
   - the old company-allowance limit test (now 5001 and 2.25 are refused);
   - a day-pass email assertion that had "Nov" hard-coded (it failed once the date in Hong Kong reached 1 Dec).
-- **Full suite:** 107 of 107 pass.
+- **Full suite:** 108 of 108 pass.

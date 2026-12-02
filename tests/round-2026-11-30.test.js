@@ -153,61 +153,78 @@ async function venueHire() {
   const pipeline = await M.Pipeline.create({ workspaceId: ids.wsId, name: "Venue Hire Pipeline", key: "venue-hire", isActive: true, ownerId: ids.admin });
   const mk = (name, key, sortOrder, extra = {}) => M.PipelineStage.create({ workspaceId: ids.wsId, pipelineId: pipeline._id, name, key, sortOrder, isActive: true, probability: 0, ...extra });
   const s = {};
+  // The production layout: two overlapping sets with duplicate sort orders.
   s.enquiry = await mk("Enquiry", "enquiry", 0);
   s.quote = await mk("Quote", "quote", 1, { probability: 15 });
   s.avail = await mk("Availability Confirmed", "availability-confirmed", 1);
+  s.agreement = await mk("Agreement", "agreement", 2, { probability: 30 });
+  s.viewing = await mk("Viewing", "viewing", 2);
   s.deposit = await mk("Deposit", "deposit", 3, { isClosedWon: true, probability: 45 });
   s.quoteSent = await mk("Quote Sent", "quote-sent", 3, { followUp: { enabled: true, dueInDays: 3, title: "Quote follow-up: {deal}" } });
+  s.signed = await mk("Agreement Signed", "agreement-signed", 4);
+  s.invoice = await mk("Deposit Invoice Sent", "deposit-invoice-sent", 5);
+  s.received = await mk("Deposit Received", "deposit-received", 6);
   s.event = await mk("Event Confirmed", "event-confirmed", 7, { probability: 100 });
   return { pipeline, s };
 }
 
-test("C migration 20261130-venue-hire-stages: dry run writes nothing; apply merges quietly; idempotent", { skip }, async () => {
+test("C migration 20261130-venue-hire-stages: agreed order, Deposit Received won, three merges, quiet, idempotent", { skip }, async () => {
   const { pipeline, s } = await venueHire();
+  const deal = (n, title, stageId, extra = {}) => ({ workspaceId: ids.wsId, pipelineId: pipeline._id, stageId, title, dealNumber: n, ownerId: ids.admin, contactId: ids.solo, status: "open", createdAt: new Date(), updatedAt: new Date(), ...extra });
   await M.Deal.collection.insertMany([
-    { workspaceId: ids.wsId, pipelineId: pipeline._id, stageId: s.quote._id, title: "TEST Gala", dealNumber: 9001, ownerId: ids.admin, contactId: ids.lead, status: "open", createdAt: new Date(), updatedAt: new Date() },
-    { workspaceId: ids.wsId, pipelineId: pipeline._id, stageId: s.enquiry._id, title: "TEST Other", dealNumber: 9002, ownerId: ids.admin, contactId: ids.solo, status: "open", createdAt: new Date(), updatedAt: new Date() },
+    deal(9001, "TEST Gala", s.quote._id),
+    deal(9002, "TEST Other", s.enquiry._id),
+    deal(9003, "TEST Signed", s.agreement._id),
+    deal(9004, "TEST Paid", s.deposit._id),
   ]);
   const m = await import("../src/migrations/20261130-venue-hire-stages.js");
   const lines = [];
   const tasksBefore = await M.Task.countDocuments();
   await m.up({ apply: false, log: (l) => lines.push(l) });
   const report = lines.join("\n");
-  assert.match(report, /would move 1 deal\(s\)/);
-  assert.match(report, /9001: TEST Gala/);
+  const has = (text, part) => assert.ok(text.includes(part), `missing: ${part}\n${text}`);
+  has(report, 'would move 1 deal(s) from "Quote" to "Quote Sent":');
+  has(report, "- #9001: TEST Gala");
+  has(report, 'would move 1 deal(s) from "Agreement" to "Agreement Signed":');
+  has(report, 'would move 1 deal(s) from "Deposit" to "Deposit Received":');
+  has(report, "deals moved in total: 3");
   assert.doesNotMatch(report, /@/, "no emails in the report");
+  assert.doesNotMatch(report, /REVIEW/);
   assert.equal(await M.Deal.countDocuments({ stageId: s.quote._id }), 1, "dry run wrote nothing");
   assert.equal((await M.PipelineStage.findById(s.quote._id)).isActive, true);
 
   await m.up({ apply: true, log: () => {} });
-  const gala = await M.Deal.findOne({ dealNumber: 9001 }).lean();
-  assert.equal(String(gala.stageId), String(s.quoteSent._id));
-  const act = await M.Activity.findOne({ dealId: gala._id, "metadata.migration": m.id }).lean();
-  assert.equal(act.subject, "Stage: Quote → Quote Sent (stages merged)");
+  const stageOf = async (n) => String((await M.Deal.findOne({ dealNumber: n }).lean()).stageId);
+  assert.equal(await stageOf(9001), String(s.quoteSent._id));
+  assert.equal(await stageOf(9003), String(s.signed._id));
+  assert.equal(await stageOf(9004), String(s.received._id));
+  assert.equal(await stageOf(9002), String(s.enquiry._id));
+  const subjects = (await M.Activity.find({ "metadata.migration": m.id }).lean()).map((a) => a.subject).sort();
+  assert.deepEqual(subjects, ["Stage: Agreement → Agreement Signed (stages merged)", "Stage: Deposit → Deposit Received (stages merged)", "Stage: Quote → Quote Sent (stages merged)"]);
   assert.equal(await M.Task.countDocuments(), tasksBefore, "no follow-up task fired");
   const stages = await M.PipelineStage.find({ pipelineId: pipeline._id }).lean();
   const by = Object.fromEntries(stages.map((x) => [x.key, x]));
-  assert.equal(by.quote.isActive, false);
+  assert.deepEqual([by.quote.isActive, by.agreement.isActive, by.deposit.isActive, by.deposit.isClosedWon], [false, false, false, false]);
   assert.deepEqual(
-    stages.filter((x) => x.isActive).sort((a, b) => a.sortOrder - b.sortOrder).map((x) => `${x.sortOrder}:${x.name}`),
-    ["0:Enquiry", "1:Quote Sent", "2:Availability Confirmed", "3:Deposit", "4:Event Confirmed"],
+    stages.filter((x) => x.isActive).sort((a, b) => a.sortOrder - b.sortOrder).map((x) => `${x.sortOrder}:${x.name}:${x.probability}`),
+    ["0:Enquiry:10", "1:Availability Confirmed:20", "2:Viewing:30", "3:Quote Sent:40", "4:Event Confirmed:60", "5:Agreement Signed:70", "6:Deposit Invoice Sent:80", "7:Deposit Received:100"],
   );
-  assert.deepEqual([by.deposit.isClosedWon, by.deposit.probability], [true, 100]);
-  assert.equal(stages.filter((x) => x.isClosedWon).length, 1);
+  assert.deepEqual(stages.filter((x) => x.isClosedWon).map((x) => x.key), ["deposit-received"]);
+  assert.deepEqual(by["quote-sent"].followUp, { enabled: true, dueInDays: 3, title: "Quote follow-up: {deal}" }, "follow-up setting kept");
 
   const again = [];
   await m.up({ apply: true, log: (l) => again.push(l) });
-  assert.match(again.join("\n"), /moved 0 deal\(s\)/);
-  assert.match(again.join("\n"), /already inactive/);
-  assert.equal(await M.Activity.countDocuments({ "metadata.migration": m.id }), 1);
+  has(again.join("\n"), "deals moved in total: 0");
+  has(again.join("\n"), "already inactive");
+  assert.equal(await M.Activity.countDocuments({ "metadata.migration": m.id }), 3);
 
   // C6: PATCH stageId to the won stage on an already-won deal is accepted.
   await M.Deal.collection.updateOne({ dealNumber: 9002 }, { $set: { status: "won", metadata: { paymentReceivedConfirmed: true } } });
   const won = await M.Deal.findOne({ dealNumber: 9002 }).lean();
-  const r = await api(`/deals/${won._id}`, { method: "PATCH", body: { stageId: String(by.deposit._id) } });
+  const r = await api(`/deals/${won._id}`, { method: "PATCH", body: { stageId: String(by["deposit-received"]._id) } });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const after = await M.Deal.findById(won._id).lean();
-  assert.deepEqual([String(after.stageId), after.status], [String(by.deposit._id), "won"]);
+  assert.deepEqual([String(after.stageId), after.status], [String(by["deposit-received"]._id), "won"]);
 });
 
 /* ---------- E: customer emails on the Emails tab ---------- */
@@ -236,4 +253,25 @@ test("E day pass and renewal emails create a Conversation + Message with the Gma
   const ren = await M.Message.findOne({ "metadata.trigger": "membership_renewal_reminder" }).lean();
   assert.ok(ren, "renewal reminder saved");
   assert.equal(String((await M.Conversation.findById(ren.conversationId).lean()).contactId), String(ids.lead));
+});
+
+test("Plans migration 20261202-membership-plans: creates Banyan's plans, skips existing names, idempotent", { skip }, async () => {
+  await M.MembershipPlan.create({ workspaceId: ids.wsId, name: "TEST QA plan", isActive: false });
+  await M.MembershipPlan.create({ workspaceId: ids.wsId, name: "Dedicated Desk", price: 1 }); // existing: kept as is
+  await M.MembershipPlan.create({ workspaceId: ids.wsId, name: "Hot Desk - Part time", price: 2 }); // "-" counts as "–"
+  const m = await import("../src/migrations/20261202-membership-plans.js");
+  const dry = [];
+  await m.up({ apply: false, log: (l) => dry.push(l) });
+  assert.equal(await M.MembershipPlan.countDocuments({ name: "Hot Desk – Full time" }), 0, "dry run wrote nothing");
+  await m.up({ apply: true, log: () => {} });
+  await m.up({ apply: true, log: () => {} });
+  const plans = await M.MembershipPlan.find({ workspaceId: ids.wsId }).lean();
+  const by = Object.fromEntries(plans.map((p) => [p.name, p]));
+  assert.equal(by["Dedicated Desk"].price, 1, "existing plan untouched");
+  assert.equal(by["TEST QA plan"].isActive, false);
+  assert.ok(!by["Hot Desk – Part time"], "dash variant counted as existing");
+  const vp = by["Virtual Office – Presence"];
+  assert.deepEqual([vp.type, vp.price, vp.meetingRoomHours, vp.currency, vp.billingInterval, vp.isActive], ["virtual_office", 1588, 4, "HKD", "monthly", true]);
+  assert.equal(plans.filter((p) => p.name === "Hot Desk – Full time").length, 1, "idempotent");
+  assert.ok(!by["Private Office"], "case-insensitive: the fixture's \"Private office\" counts as existing");
 });
