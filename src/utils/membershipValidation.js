@@ -36,6 +36,8 @@ export function validateMembershipPlan(payload = {}) {
 }
 
 export function validateMembership(payload = {}, existing = null) {
+  // Clearing an optional link: "" means the same as null (a person-only membership has no company).
+  for (const k of ["companyId", "planId"]) if (has(payload, k) && payload[k] === "") payload[k] = null;
   if (has(payload, "seats")) {
     const n = typeof payload.seats === "string" && payload.seats.trim() !== "" ? Number(payload.seats) : payload.seats;
     if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 500)

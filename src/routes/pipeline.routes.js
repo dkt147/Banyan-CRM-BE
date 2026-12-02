@@ -74,15 +74,26 @@ r.delete(
     }),
   ),
 );
+// GET /:id/stages: optional isActive=true|false filter (absent = all stages, for the settings page);
+// sorted by sortOrder (order=desc reverses it), with _id as a tie-breaker.
+function stageListFilter(req) {
+  const filter = { workspaceId: req.workspaceId, pipelineId: req.params.id };
+  const raw = String(req.query?.isActive ?? "").trim().toLowerCase();
+  if (raw === "true" || raw === "1") filter.isActive = { $ne: false };
+  else if (raw === "false" || raw === "0") filter.isActive = false;
+  return filter;
+}
+function stageListSort(query = {}) {
+  const dir = String(query.order || "").toLowerCase() === "desc" ? -1 : 1;
+  return { sortOrder: dir, _id: dir };
+}
+
 r.get(
   "/:id/stages",
   asyncHandler(async (req, res) =>
     res.json({
       success: true,
-      data: (await PipelineStage.find({
-        workspaceId: req.workspaceId,
-        pipelineId: req.params.id,
-      }).sort({ sortOrder: 1 })).map(stageOut),
+      data: (await PipelineStage.find(stageListFilter(req)).sort(stageListSort(req.query))).map(stageOut),
     }),
   ),
 );
