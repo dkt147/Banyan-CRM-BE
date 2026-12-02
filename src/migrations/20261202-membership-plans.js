@@ -2,6 +2,7 @@
  * Banyan's membership plans (2 Dec). Per workspace, creates each plan below unless a plan with the same
  * name already exists (any status; "-" and "–" count as the same). Existing plans, including the
  * inactive "TEST QA" ones, are never changed.
+ * Descriptions as agreed on 2 Dec (production got them through 20261202b-membership-plan-descriptions).
  * All: currency HKD, billingInterval monthly, isActive true. Descriptions follow banyanworkspace.com
  * (coworking-desks, virtual-office and serviced-offices pages, read 2 Dec 2026).
  * Private Office: price and hours are set on each membership (both 0 on the plan).
@@ -15,17 +16,17 @@ export const PLANS = [
   { name: "Hot Desk – Part time", type: "membership", price: 2488, meetingRoomHours: 1,
     description: "Up to 14 days a month, 1 h meeting room, 200 prints, mail handling" },
   { name: "Hot Desk – Full time", type: "membership", price: 3288, meetingRoomHours: 1,
-    description: "Unlimited 24/7 access, 1 h meeting room, 200 prints, mail handling, month to month" },
+    description: "Unlimited 24/7 access, 1 h meeting room, 200 prints, mail handling" },
   { name: "Dedicated Desk", type: "membership", price: 4000, meetingRoomHours: 4,
-    description: "Your own desk with a lockable drawer, unlimited 24/7 access, 4 h meeting room, 200 prints, mail handling" },
+    description: "Own desk, 24/7, 4 h meeting room, 200 prints, mail handling, lockable drawer" },
   { name: "Virtual Office – Address", type: "virtual_office", price: 200, meetingRoomHours: 0,
-    description: "Registered business address, mail receiving and alerts, scan, pickup or courier forwarding" },
+    description: "Business address, mail handling; 12-month minimum" },
   { name: "Virtual Office – Business", type: "virtual_office", price: 800, meetingRoomHours: 0,
-    description: "Everything in Address, plus a dedicated local number and call handling (forwarding, transfers, alerts)" },
+    description: "Address plus local phone number and call handling" },
   { name: "Virtual Office – Presence", type: "virtual_office", price: 1588, meetingRoomHours: 4,
-    description: "Everything in Business, plus 4 h meeting room a month and priority front-desk support" },
+    description: "Business plus 4 h meeting room and priority front desk" },
   { name: "Private Office", type: "private_office", price: 0, meetingRoomHours: 0,
-    description: "Private suite with 24/7 access, meeting room allowance, mail handling and business address. Price and hours are set on each membership" },
+    description: "Priced per quote; set price and meeting room hours (2 h per desk) on each membership" },
 ];
 
 const key = (name) => String(name || "").replace(/[–—-]/g, "-").replace(/\s+/g, " ").trim().toLowerCase();

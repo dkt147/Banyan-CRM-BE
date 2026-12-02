@@ -20,8 +20,9 @@ import * as notesTagsBirthdays from "../migrations/20261127-notes-tags-birthdays
 import * as stageFollowUps from "../migrations/20261127b-stage-followups.js";
 import * as venueHireStages from "../migrations/20261130-venue-hire-stages.js";
 import * as membershipPlans from "../migrations/20261202-membership-plans.js";
+import * as planDescriptions from "../migrations/20261202b-membership-plan-descriptions.js";
 
-const MIGRATIONS = [phase1, wpRoomBookings, crmFeedback, dayPassPurchases, creditsLoyalty, dayPassesDates, notesTagsBirthdays, stageFollowUps, venueHireStages, membershipPlans];
+const MIGRATIONS = [phase1, wpRoomBookings, crmFeedback, dayPassPurchases, creditsLoyalty, dayPassesDates, notesTagsBirthdays, stageFollowUps, venueHireStages, membershipPlans, planDescriptions];
 
 const args = new Set(process.argv.slice(2));
 const apply = args.has("--apply");

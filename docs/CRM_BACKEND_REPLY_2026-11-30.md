@@ -85,17 +85,17 @@ pipeline "Venue Hire Pipeline"
 
 - **What it creates:** each plan below, unless a plan with the same name already exists. The name match ignores case and treats "-" and "–" as the same. Existing plans are never changed; the inactive "TEST QA plan" stays as it is.
 - **Defaults:** currency HKD, `billingInterval: monthly`, `isActive: true`.
-- **Descriptions:** from banyanworkspace.com (the coworking-desks, virtual-office and serviced-offices pages).
+- **Descriptions:** the agreed texts below. The plans were first created with longer texts taken from banyanworkspace.com. Re-running `20261202` skips existing names, so a follow-up migration, `20261202b-membership-plan-descriptions`, set the agreed texts (dry run, then applied, 2 Dec). It only replaces a description that still holds the first text, so later edits in the CRM are kept. 6 were updated; Hot Desk – Part time already matched.
 
 | Plan | Type | HK$ / month | Meeting room h | Description |
 |---|---|---|---|---|
 | Hot Desk – Part time | membership | 2488 | 1 | Up to 14 days a month, 1 h meeting room, 200 prints, mail handling |
-| Hot Desk – Full time | membership | 3288 | 1 | Unlimited 24/7 access, 1 h meeting room, 200 prints, mail handling, month to month |
-| Dedicated Desk | membership | 4000 | 4 | Your own desk with a lockable drawer, unlimited 24/7 access, 4 h meeting room, 200 prints, mail handling |
-| Virtual Office – Address | virtual_office | 200 | 0 | Registered business address, mail receiving and alerts, scan, pickup or courier forwarding |
-| Virtual Office – Business | virtual_office | 800 | 0 | Everything in Address, plus a dedicated local number and call handling (forwarding, transfers, alerts) |
-| Virtual Office – Presence | virtual_office | 1588 | 4 | Everything in Business, plus 4 h meeting room a month and priority front-desk support |
-| Private Office | private_office | 0 | 0 | Private suite with 24/7 access, meeting room allowance, mail handling and business address. Price and hours are set on each membership |
+| Hot Desk – Full time | membership | 3288 | 1 | Unlimited 24/7 access, 1 h meeting room, 200 prints, mail handling |
+| Dedicated Desk | membership | 4000 | 4 | Own desk, 24/7, 4 h meeting room, 200 prints, mail handling, lockable drawer |
+| Virtual Office – Address | virtual_office | 200 | 0 | Business address, mail handling; 12-month minimum |
+| Virtual Office – Business | virtual_office | 800 | 0 | Address plus local phone number and call handling |
+| Virtual Office – Presence | virtual_office | 1588 | 4 | Business plus 4 h meeting room and priority front desk |
+| Private Office | private_office | 0 | 0 | Priced per quote; set price and meeting room hours (2 h per desk) on each membership |
 
 **Result:** 7 created, 0 skipped. Production has one workspace, "Banyan Workspace".
 
