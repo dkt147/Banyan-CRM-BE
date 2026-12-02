@@ -195,7 +195,7 @@ r.post(
     if (refund && !can(req.user, "bookings.refund")) throw new AppError("Only admins can refund bookings.", 403, "FORBIDDEN");
     const data = await cancelWpBooking(req.params.ref, { refund, reason: req.body?.reason, staffName: req.user.name || req.user.email });
     // Credit bookings get their hours back (also done by the sync; this covers a failed sync).
-    await refundCreditsForBooking(req.workspaceId, String(req.params.ref).toUpperCase(), `${req.user.name || "Staff"} (CRM)`).catch(() => {});
+    await refundCreditsForBooking(req.workspaceId, String(req.params.ref).toUpperCase(), `${req.user.name || "Staff"} (CRM)`, req.user).catch(() => {});
     res.json({ success: true, data });
   }),
 );
@@ -208,6 +208,9 @@ const creditBookingSchema = z.object({
   start: z.union([z.number(), z.string().regex(/^\d{1,2}(:00)?$/,"start must be a whole hour like 10:00.")]).transform((v) => Number(String(v).split(":")[0])),
   hours: z.coerce.number().int().min(1).max(9),
   contactId: z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid contact."),
+  // Which pool pays (3 Dec). Absent: the person's own hours if they have an allowance or no company,
+  // otherwise the company's.
+  holder: z.enum(["contact", "company"]).optional(),
   notes: z.string().trim().max(800).optional().default(""),
 }).refine((b) => b.start >= WP_BOOKING_RULES.open && b.start + b.hours <= WP_BOOKING_RULES.close, {
   message: `Bookings run from ${WP_BOOKING_RULES.open}:00 to ${WP_BOOKING_RULES.close}:00.`, path: ["start"],

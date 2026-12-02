@@ -2,7 +2,6 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { Booking } from "../models/Booking.js";
 import { CalendarEvent } from "../models/CalendarEvent.js";
 import { Company } from "../models/Company.js";
-import { Contact } from "../models/Contact.js";
 import { AppError } from "../utils/AppError.js";
 import { Deal } from "../models/Deal.js";
 import { PipelineStage } from "../models/PipelineStage.js";
@@ -10,7 +9,7 @@ import { Task } from "../models/Task.js";
 import { Notification } from "../models/Notification.js";
 import { Invoice } from "../models/Invoice.js";
 import { Resource } from "../models/Resource.js";
-import { hkMonthRange } from "../utils/hkTime.js";
+import { creditsOverview, currentMonth } from "../services/credits.service.js";
 import {
   activeBookingFilter,
   displayStatus,
@@ -142,7 +141,7 @@ const personName = (value) =>
   value && typeof value === "object"
     ? value.fullName || [value.firstName, value.lastName].filter(Boolean).join(" ") || value.name || ""
     : "";
-const hoursBetween = (a, b) => (new Date(b) - new Date(a)) / 3600000;
+const round2 = (n) => Math.round(n * 100) / 100;
 const bookingLabel = (type) =>
   BOOKING_TYPE_LABELS[type] ||
   String(type || "Booking").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
@@ -252,10 +251,10 @@ export const week = asyncHandler(async (req, res) => {
   const days = Math.min(14, Math.max(1, Number(req.query.days) || 5));
   const rangeEnd = new Date(from.getTime() + days * 86400000);
   // Meeting-room credits are monthly in Hong Kong time, not the server's time zone.
-  const { start: monthStart, end: monthEnd } = hkMonthRange(from);
+  const creditMonth = currentMonth(from);
 
   const bookingPopulate = ["contactId", "companyId"];
-  const [bookings, events, inboundRows, creditBookings, companies, contacts, resources] = await Promise.all([
+  const [bookings, events, inboundRows, creditSummary, resources] = await Promise.all([
     // All statuses are returned; the client hides cancelled/expired unless asked (D2).
     Booking.find({
       workspaceId: req.workspaceId,
@@ -273,36 +272,30 @@ export const week = asyncHandler(async (req, res) => {
       source: "website",
       createdAt: { $gte: new Date(Date.now() - 14 * 86400000) },
     }).populate(bookingPopulate).sort({ createdAt: -1 }).limit(5),
-    Booking.find({
-      workspaceId: req.workspaceId,
-      bookingType: "meeting_room",
-      status: { $in: ["confirmed", "completed"] },
-      startAt: { $gte: monthStart, $lt: monthEnd },
-    }).select("startAt endAt companyId contactId"),
-    Company.find({ workspaceId: req.workspaceId, isArchived: false, meetingRoomCreditHours: { $gt: 0 } })
-      .select("name meetingRoomCreditHours"),
-    Contact.find({ workspaceId: req.workspaceId, isArchived: false, meetingRoomCreditHours: { $gt: 0 } })
-      .select("firstName lastName meetingRoomCreditHours"),
+    // Same counting as GET /credits (the credit ledger), 3 Dec.
+    creditsOverview(req.workspaceId, creditMonth),
     Resource.find({ workspaceId: req.workspaceId, isActive: true }).select("name type capacity sortOrder").sort({ sortOrder: 1, name: 1 }).lean(),
   ]);
 
-  // Meeting-room credits: monthly allowance vs hours used this month, per company or contact.
-  const accounts = new Map();
-  for (const c of companies)
-    accounts.set(`company:${c._id}`, { id: String(c._id), name: c.name, limitHours: c.meetingRoomCreditHours, usedHours: 0 });
-  for (const c of contacts)
-    accounts.set(`contact:${c._id}`, { id: String(c._id), name: personName(c), limitHours: c.meetingRoomCreditHours, usedHours: 0 });
-  for (const b of creditBookings) {
-    const key = b.companyId ? `company:${b.companyId}` : b.contactId ? `contact:${b.contactId}` : null;
-    if (key && accounts.has(key)) accounts.get(key).usedHours += hoursBetween(b.startAt, b.endAt);
-  }
-  const credits = [...accounts.values()]
-    .map((a) => ({
-      ...a,
-      usedHours: Math.round(a.usedHours * 100) / 100,
-      ratio: a.limitHours ? a.usedHours / a.limitHours : 0,
-      approachingLimit: a.limitHours > 0 && a.usedHours / a.limitHours >= CREDIT_WARNING_RATIO,
-    }))
+  // Meeting-room credits for the month of `from`: allowance plus adjustments vs credit hours used
+  // (the ledger, as GET /credits), per company or person.
+  const credits = creditSummary.items
+    .map((item) => {
+      const limitHours = round2(item.allowance + item.adjustments);
+      return {
+        id: item.holder.id,
+        type: item.holder.type,
+        name: item.holder.name,
+        month: creditSummary.month,
+        allowanceHours: item.allowance,
+        adjustmentHours: item.adjustments,
+        limitHours,
+        usedHours: item.used,
+        remainingHours: item.remaining,
+        ratio: limitHours > 0 ? item.used / limitHours : 0,
+        approachingLimit: limitHours > 0 && item.used / limitHours >= CREDIT_WARNING_RATIO,
+      };
+    })
     .sort((x, y) => y.ratio - x.ratio);
 
   // Bookings without their own company still match through the contact's company.

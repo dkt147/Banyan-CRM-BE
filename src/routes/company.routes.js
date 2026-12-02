@@ -39,7 +39,7 @@ router.post(
   "/:companyId/credits/adjust",
   requirePermission("credits.adjust"),
   asyncHandler(async (req, res) => {
-    res.status(201).json({ success: true, data: await adjustCredits(req.workspaceId, req.params.companyId, req.body || {}, req.user) });
+    res.status(201).json({ success: true, data: await adjustCredits(req.workspaceId, { type: "company", id: req.params.companyId }, req.body || {}, req.user) });
   }),
 );
 

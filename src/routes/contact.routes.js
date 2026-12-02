@@ -1,6 +1,6 @@
 import { Router } from "express";
 
-import { requireAuth } from "../middleware/auth.middleware.js";
+import { requireAuth, requirePermission } from "../middleware/auth.middleware.js";
 import {
   createContactController,
   getContactsController,
@@ -14,6 +14,7 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { MAX_TAGS_PER_CONTACT, TAG_PATTERN } from "../utils/contactTags.js";
 import { listContactTags } from "../services/contactTags.service.js";
 import { contactBirthdays } from "../services/birthdays.service.js";
+import { adjustCredits, contactCredits } from "../services/credits.service.js";
 
 const router = Router();
 
@@ -49,6 +50,22 @@ router.get(
 );
 
 router.get("/:contactId", getContactController);
+
+// A person's own meeting room credits (3 Dec): GET ?month=YYYY-MM; adjust { hours, note, month? } (admin).
+// Same shapes as /companies/:id/credits. The person's company pool stays on the company routes.
+router.get(
+  "/:contactId/credits",
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await contactCredits(req.workspaceId, req.params.contactId, req.query.month) });
+  }),
+);
+router.post(
+  "/:contactId/credits/adjust",
+  requirePermission("credits.adjust"),
+  asyncHandler(async (req, res) => {
+    res.status(201).json({ success: true, data: await adjustCredits(req.workspaceId, { type: "contact", id: req.params.contactId }, req.body || {}, req.user) });
+  }),
+);
 
 router.patch("/:contactId", updateContactController);
 

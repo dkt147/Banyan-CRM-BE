@@ -373,7 +373,9 @@ test("§5 credits: allowance, credit booking, insufficient credits, clash, cance
   assert.equal((await api(`/companies/${ids.company}`, { method: "PATCH", body: { meetingRoomCreditHours: 4 } })).status, 200);
 
   const book = (body, as = "admin") => api("/room-bookings/credit-booking", { method: "POST", as, body: { room: "small", date: day, start: "10:00", hours: 3, contactId: String(ids.contact), notes: "TEST credit", ...body } });
-  assert.equal((await book({ contactId: String(ids.loner) })).json.code, "CONTACT_HAS_NO_COMPANY");
+  // 3 Dec: no company -> the person's own pool (empty here); asking for the company pool is a 400.
+  assert.equal((await book({ contactId: String(ids.loner) })).json.code, "INSUFFICIENT_CREDITS");
+  assert.equal((await book({ contactId: String(ids.loner), holder: "company" })).json.code, "CONTACT_HAS_NO_COMPANY");
   assert.equal((await book({ start: "17:00" })).status, 400, "past closing time");
 
   const r = await book({}, "op");
