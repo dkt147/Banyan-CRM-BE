@@ -242,8 +242,10 @@ test("E day pass and renewal emails create a Conversation + Message with the Gma
   const related = await api(`/contacts/${ids.solo}/related`);
   if (related.status === 200) assert.ok((related.json.data.sections.emails.items || related.json.data.sections.emails).length >= 1, "on the Emails tab");
 
-  // Renewal reminder (Virtual Office plan, 30 days out).
-  const vo = await M.MembershipPlan.create({ workspaceId: ids.wsId, name: "Virtual Office" });
+  // Renewal reminder (Virtual Office plan, 30 days out). Since 8 Dec automatic renewal emails are off
+  // unless the workspace turns them on.
+  await M.Workspace.updateOne({ _id: ids.wsId }, { $set: { "settings.automaticRenewalEmails": true } });
+  const vo =await M.MembershipPlan.create({ workspaceId: ids.wsId, name: "Virtual Office" });
   const { hkParts } = await import("../src/utils/hkTime.js");
   const p = hkParts(new Date());
   const endAt = new Date(Date.UTC(p.year, p.month - 1, p.day + 30));

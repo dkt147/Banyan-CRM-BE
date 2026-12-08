@@ -132,7 +132,7 @@ export function eventBodyFor(booking) {
     (isTest ? TEST_PREFIX : "") +
     (wp.status === "blocked"
       ? `${room} – Blocked${c.notes ? `: ${c.notes}` : ""}`
-      : `${wp.status === "pending" ? "Awaiting payment – " : ""}${room} – ${name} (${wp.ref})`);
+      : `${wp.status === "pending" ? "Awaiting payment – " : wp.status === "held" ? "Held – " : ""}${room} – ${name} (${wp.ref})`);
   const description = [
     isTest ? "Stripe TEST mode – not a real booking." : null,
     `Ref: ${wp.ref}`,
@@ -176,7 +176,7 @@ function eligibleSince(booking) {
 export function desiredCalendarState(booking, settings) {
   const wp = booking.metadata?.wp || {};
   const calendarId = settings.calendars[wp.roomKey] || null;
-  const showStatus = wp.status === "paid" || wp.status === "blocked" || (wp.status === "pending" && settings.includePending);
+  const showStatus = wp.status === "paid" || wp.status === "blocked" || ((wp.status === "pending" || wp.status === "held") && settings.includePending);
   if (!settings.saved) return { calendarId, present: false, reason: "settings_not_saved" };
   if (!calendarId) return { calendarId, present: false, reason: "no_calendar_for_room" };
   if (!showStatus) return { calendarId, present: false, reason: `status_${wp.status}` };
@@ -264,7 +264,7 @@ export async function backfillPreview(workspaceId) {
   const rows = await Booking.find({
     workspaceId,
     externalRef: { $type: "string" },
-    "metadata.wp.status": { $in: settings.includePending ? ["paid", "blocked", "pending"] : ["paid", "blocked"] },
+    "metadata.wp.status": { $in: settings.includePending ? ["paid", "blocked", "pending", "held"] : ["paid", "blocked"] },
     endAt: { $gt: new Date() },
   }).sort({ startAt: 1 }).limit(500).lean();
   const items = [];

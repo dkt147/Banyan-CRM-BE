@@ -13,6 +13,8 @@ const schema = new mongoose.Schema(
     email: { type: String, lowercase: true, trim: true, index: true },
     phone: String,
     whatsapp: String,
+    // How the customer wants to be contacted (8 Dec, B): suggested messages default to it.
+    preferredChannel: { type: String, enum: ["email", "whatsapp", null], default: null },
     // Digits-only copy of phone (or WhatsApp when phone is empty). Used for
     // email-then-phone contact matching on website bookings and for search.
     phoneNormalized: { type: String, default: null },

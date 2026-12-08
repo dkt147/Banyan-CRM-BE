@@ -1,5 +1,6 @@
 import { Contact } from "../models/Contact.js";
 import { normalizePhone } from "../utils/phone.js";
+import { applyContactPreference } from "../utils/contactPreference.js";
 
 /**
  * Find an existing workspace contact by email first, then by phone (digits only).
@@ -66,6 +67,7 @@ async function findOrCreateContactNow(workspaceId, ownerId, details, { source = 
     if (!contact.phone && phone) { contact.phone = phone; changed = true; }
     const nextTags = [...new Set([...(contact.tags || []), ...tags])];
     if (nextTags.length !== (contact.tags || []).length) { contact.tags = nextTags; changed = true; }
+    if (applyContactPreference(contact, details)) changed = true; // 8 Dec, B
     if (changed) await contact.save();
     return { contact, created: false, matchedBy };
   }
@@ -80,6 +82,7 @@ async function findOrCreateContactNow(workspaceId, ownerId, details, { source = 
     source,
     tags,
     language: "en",
+    ...preferenceFields(details),
   });
 
   // Lost a race with another process? Keep the oldest contact and drop the one just made.
@@ -89,4 +92,11 @@ async function findOrCreateContactNow(workspaceId, ownerId, details, { source = 
     return findOrCreateContactNow(workspaceId, ownerId, details, { source, tags }, { email, phone });
   }
   return { contact: created, created: true, matchedBy: null };
+}
+
+/** whatsapp / preferredChannel / opt-in fields for a new contact (8 Dec, B). */
+function preferenceFields(details) {
+  const out = {};
+  applyContactPreference(out, details);
+  return out;
 }

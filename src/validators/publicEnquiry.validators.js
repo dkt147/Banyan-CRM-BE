@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeChannel } from "../utils/contactPreference.js";
 
 /** Normalized fields accepted by the public Banyan Workspace enquiry form. */
 export const publicEnquirySchema = z.object({
@@ -11,6 +12,9 @@ export const publicEnquirySchema = z.object({
     .max(254)
     .transform((v) => v.toLowerCase()),
   phone: z.string().trim().max(40).optional().default(""),
+  // 8 Dec, B (optional).
+  whatsapp: z.string().trim().max(50).optional().default(""),
+  preferredChannel: z.preprocess((v) => normalizeChannel(v) || undefined, z.enum(["email", "whatsapp"]).optional()),
   interests: z
     .array(z.string().trim().min(1).max(80))
     .min(1, "Select at least one service.")

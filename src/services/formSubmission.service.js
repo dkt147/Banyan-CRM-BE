@@ -239,6 +239,7 @@ export async function processFormSubmission(form, body, meta = {}) {
       const { firstName, lastName } = splitName(mapped);
       const payload = publicEnquirySchema.parse({
         firstName, lastName: lastName || "-", email: mapped.email, phone: mapped.phone || "",
+        whatsapp: mapped.whatsapp || "", preferredChannel: mapped.preferredChannel || undefined,
         interests,
         notes: mapped.notes || "",
       });
@@ -252,7 +253,7 @@ export async function processFormSubmission(form, body, meta = {}) {
       dealIds = result.deals.map((d) => d.id);
     } else {
       const { firstName, lastName } = splitName(mapped);
-      ({ contact } = await findOrCreateContact(form.workspaceId, owner._id, { firstName, lastName, email: mapped.email, phone: mapped.phone }, { source: "form" }));
+      ({ contact } = await findOrCreateContact(form.workspaceId, owner._id, { firstName, lastName, email: mapped.email, phone: mapped.phone, whatsapp: mapped.whatsapp, preferredChannel: mapped.preferredChannel }, { source: "form" }));
       const fullName = [contact.firstName, contact.lastName].filter(Boolean).join(" ");
 
       if (form.pipelineId) {

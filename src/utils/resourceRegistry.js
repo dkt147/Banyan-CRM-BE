@@ -125,7 +125,8 @@ const defs = {
     CalendarEvent,
     {
       searchable: ["title", "location", "type"],
-      filters: ["status", "assignedTo", "contactId", "dealId"],
+      // type: "tour" for tours logged by staff (8 Dec, D).
+      filters: ["status", "assignedTo", "contactId", "dealId", "type"],
       sortFields: ["startAt", "createdAt"],
       populate: ["contactId", "companyId", "dealId", "assignedTo"],
     },

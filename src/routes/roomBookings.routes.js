@@ -12,6 +12,7 @@ import { createCreditBooking, refundCreditsForBooking } from "../services/credit
 import { env } from "../config/env.js";
 import { requireAuth, requirePermission } from "../middleware/auth.middleware.js";
 import { Booking } from "../models/Booking.js";
+import { Contact } from "../models/Contact.js";
 import { AppError } from "../utils/AppError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { escapeRegex } from "../utils/phone.js";
@@ -23,6 +24,8 @@ import {
   WP_SYNC_NOT_CONFIGURED_MESSAGE,
   cancelWpBooking,
   createStaffCheckout,
+  createWpHold,
+  releaseWpHold,
   getWpLastSync,
   roomLabel,
   syncWpIfStale,
@@ -224,6 +227,44 @@ r.post(
     const input = creditBookingSchema.parse(req.body || {});
     const data = await createCreditBooking(req.workspaceId, input, req.user);
     res.status(201).json({ success: true, data });
+  }),
+);
+
+/* ---------- Manual room holds (8 Dec, F) ---------- */
+const holdSchema = z.object({
+  room: z.enum(["small", "medium", "library"]),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD."),
+  start: z.union([z.number(), z.string().regex(/^\d{1,2}(:00)?$/, "start must be a whole hour like 10:00.")]).transform((v) => Number(String(v).split(":")[0])),
+  hours: z.coerce.number().int().min(1).max(9),
+  holdHours: z.coerce.number().int().min(1, "holdHours must be 1 to 72.").max(72, "holdHours must be 1 to 72."),
+  contactId: z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid contact.").nullable().optional(),
+  notes: z.string().trim().max(800).optional().default(""),
+}).refine((b) => b.start >= WP_BOOKING_RULES.open && b.start + b.hours <= WP_BOOKING_RULES.close, {
+  message: `Bookings run from ${WP_BOOKING_RULES.open}:00 to ${WP_BOOKING_RULES.close}:00.`, path: ["start"],
+});
+
+// Hold a slot in WordPress for holdHours (1-72); WordPress frees it after that. Never the Library (422).
+r.post(
+  "/hold",
+  requirePermission("bookings.write"),
+  asyncHandler(async (req, res) => {
+    const input = holdSchema.parse(req.body || {});
+    if (input.room === "library") throw new AppError("Holds aren't allowed on the Library.", 422, "HOLD_NOT_ALLOWED");
+    let contact = null;
+    if (input.contactId) {
+      contact = await Contact.findOne({ _id: input.contactId, workspaceId: req.workspaceId }).select("firstName lastName email companyId").lean();
+      if (!contact) throw new AppError("Contact not found.", 404, "CONTACT_NOT_FOUND");
+    }
+    const data = await createWpHold(req.workspaceId, input, { staffName: req.user.name || req.user.email || "Staff", contact });
+    res.status(201).json({ success: true, data });
+  }),
+);
+// Free a held slot now. 409 from WordPress when the booking isn't held.
+r.post(
+  "/:ref/release",
+  requirePermission("bookings.write"),
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await releaseWpHold(req.params.ref, req.user.name || req.user.email || "Staff") });
   }),
 );
 

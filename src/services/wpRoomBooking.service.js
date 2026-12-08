@@ -23,6 +23,7 @@ import { HK_TZ } from "../utils/hkTime.js";
 import { findOrCreateContact } from "./contactMatching.service.js";
 import { queueRoomCalendarSync } from "./roomCalendar.service.js";
 import { refundCreditsForBooking } from "./credits.service.js";
+import { isReturningCustomer } from "./customerHistory.service.js";
 
 /* ---------- business rules (spec §3; no config endpoint exists in WordPress) ---------- */
 export const WP_ROOMS = [
@@ -34,10 +35,11 @@ export const WP_BOOKING_RULES = { open: 9, close: 18, days: [1, 2, 3, 4, 5], max
 export const roomLabel = (room) => `${room.name} (${room.capacity})`;
 
 const HOLD_MS = WP_BOOKING_RULES.holdMinutes * 60 * 1000;
-const WP_STATUSES = ["paid", "pending", "cancelled", "expired", "blocked", "error"];
+// "held": a staff hold made from the CRM (8 Dec, F), free again when released or at hold_expires_at.
+const WP_STATUSES = ["paid", "pending", "held", "cancelled", "expired", "blocked", "error"];
 // Pushed events can arrive late or be retried; they never move a booking "backwards".
 // Pull snapshots are WordPress's current state and always apply.
-const STATUS_RANK = { pending: 1, expired: 1, error: 1, paid: 2, blocked: 2, cancelled: 3 };
+const STATUS_RANK = { pending: 1, held: 1, expired: 1, error: 1, paid: 2, blocked: 2, cancelled: 3 };
 export const CRM_NOTES_PREFIX = "Booked via CRM";
 
 /* ---------- signature ---------- */
@@ -93,6 +95,7 @@ export function mapWpPayload(payload) {
   const lifecycle = {
     paid: { status: "confirmed", paymentStatus: "paid" },
     pending: { status: "pending_payment", paymentStatus: "unpaid" },
+    held: { status: "held", paymentStatus: "not_required" },
     cancelled: { status: "cancelled", paymentStatus: isPaid ? "paid" : "unpaid" },
     expired: { status: "expired", paymentStatus: "unpaid" },
     error: { status: "expired", paymentStatus: "failed" },
@@ -104,9 +107,13 @@ export function mapWpPayload(payload) {
     ref,
     wpStatus,
     blocked,
-    contactDetails: blocked
+    contactDetails: blocked || (wpStatus === "held" && !customer.email && !customer.phone)
       ? null
-      : { firstName: customer.first_name, lastName: customer.last_name, email: customer.email, phone: customer.phone },
+      : {
+          firstName: customer.first_name, lastName: customer.last_name, email: customer.email, phone: customer.phone,
+          // 8 Dec, B: checkout fields (WP plugin round 8 Dec); either spelling is accepted.
+          whatsapp: customer.whatsapp, preferredChannel: customer.preferred_channel ?? customer.preferredChannel,
+        },
     fields: {
       externalRef: ref,
       source: "website",
@@ -119,7 +126,10 @@ export function mapWpPayload(payload) {
       status: lifecycle.status,
       paymentStatus: lifecycle.paymentStatus,
       // A pending checkout holds the slot for 35 minutes, then WordPress frees it.
-      holdExpiresAt: wpStatus === "pending" ? new Date((createdAt || new Date()).getTime() + HOLD_MS) : null,
+      holdExpiresAt:
+        wpStatus === "pending" ? new Date((createdAt || new Date()).getTime() + HOLD_MS)
+        : wpStatus === "held" ? toDate(b.hold_expires_at) || null
+        : null,
       amountMinor: blocked ? null : amountMinor,
       price: blocked || amountMinor == null ? 0 : amountMinor / 100,
       currency: String(payment.currency || "HKD").toUpperCase(),
@@ -143,6 +153,10 @@ export function mapWpPayload(payload) {
       // Set on blocks the CRM created from partner calendar events ("gcal:<eventId>:<date>"), plugin 1.1.1+.
       externalId: b.external_id || null,
       cancelReason: b.cancel_reason || null,
+      // 8 Dec (F, G): only present when WordPress sends them, so older bookings don't all count as
+      // changed on the next sync (that would re-push every booking to the room calendars).
+      ...(b.hold_expires_at ? { holdExpiresAt: b.hold_expires_at } : {}),
+      ...(typeof b.is_returning === "boolean" ? { isReturning: b.is_returning } : {}),
       cancelledBy: b.cancelled_by || null,
       cancelledAt: b.cancelled_at || null,
       customer: {
@@ -313,9 +327,17 @@ export async function upsertWpBooking(payload, { origin = "snapshot", event = nu
 
   const { lastEvent: _e, lastSyncedAt: _s, ...previousWp } = booking.metadata?.wp || {};
   const changed = created || booking.isModified() || JSON.stringify(previousWp) !== JSON.stringify(mapped.wp);
+  // 8 Dec, G: new or returning customer, worked out once (when the booking first has a contact).
+  let isReturning = booking.metadata?.isReturning;
+  if (typeof isReturning !== "boolean" && booking.contactId && !mapped.blocked && mapped.wpStatus !== "held") {
+    isReturning = typeof mapped.wp.isReturning === "boolean"
+      ? mapped.wp.isReturning
+      : await isReturningCustomer(workspaceId, booking.contactId, { before: booking.createdAt || new Date(), except: { bookingId: booking._id } });
+  }
   booking.metadata = {
     ...(booking.metadata || {}),
     ...(contactMatch ? { contactMatch } : {}),
+    ...(typeof isReturning === "boolean" ? { isReturning } : {}),
     wp: { ...mapped.wp, lastEvent: event || `booking.${origin}`, lastSyncedAt: new Date().toISOString() },
     wpRawPayload: payload,
   };
@@ -655,16 +677,17 @@ function calendarStatus(rc, wp) {
 
 export function toRoomBookingRow(b, now = new Date()) {
   const wp = b.metadata?.wp || {};
-  const holdLapsed = wp.status === "pending" && b.holdExpiresAt && new Date(b.holdExpiresAt) <= now;
+  const holdLapsed = (wp.status === "pending" || wp.status === "held") && b.holdExpiresAt && new Date(b.holdExpiresAt) <= now;
   const status = holdLapsed ? "expired" : wp.status || b.status;
   const contact = b.contactId && typeof b.contactId === "object" ? b.contactId : null;
   return {
     id: String(b._id),
     ref: b.externalRef,
-    status, // paid | pending | blocked | cancelled | expired | error
-    statusLabel: { paid: "Paid", pending: "Awaiting payment", blocked: "Blocked", cancelled: "Cancelled", expired: "Expired", error: "Error" }[status] || status,
+    status, // paid | pending | held | blocked | cancelled | expired | error
+    statusLabel: { paid: "Paid", pending: "Awaiting payment", held: "Held", blocked: "Blocked", cancelled: "Cancelled", expired: "Expired", error: "Error" }[status] || status,
     channel: wp.channel || null, // web | admin
     viaCrm: Boolean(wp.viaCrm),
+    isReturning: typeof b.metadata?.isReturning === "boolean" ? b.metadata.isReturning : null, // 8 Dec, G
     // "gcal:<eventId>:<date>" on blocks made from partner calendar events; null otherwise.
     externalId: wp.externalId || null,
     partnerBlock: String(wp.externalId || "").startsWith("gcal:"),
@@ -678,7 +701,7 @@ export function toRoomBookingRow(b, now = new Date()) {
     hours: wp.hours,
     startAt: b.startAt,
     endAt: b.endAt,
-    holdExpiresAt: status === "pending" ? b.holdExpiresAt : null,
+    holdExpiresAt: status === "pending" || status === "held" ? b.holdExpiresAt : null,
     customer: wp.customer || null,
     contact: contact
       ? { id: String(contact._id), firstName: contact.firstName, lastName: contact.lastName, email: contact.email, phone: contact.phone }
@@ -798,4 +821,82 @@ export async function assertNotWpManaged(workspaceId, bookingId) {
       409,
       "WP_BOOKING_READ_ONLY",
     );
+}
+
+/* ---------- Manual room holds (8 Dec, F) ---------- */
+export const WP_HOLD_UNSUPPORTED = "The website plugin can't hold rooms yet (needs the 8 Dec update: crm/hold).";
+const HOLD_HH = (n) => `${String(n).padStart(2, "0")}:00`;
+
+/**
+ * POST /room-bookings/hold { room, date, start, hours, holdHours, contactId?, notes } -> WordPress POST crm/hold.
+ * Never for the Library (422 HOLD_NOT_ALLOWED, checked before WordPress is called).
+ * Returns { ref, holdExpiresAt, booking } with booking in the room-booking row shape.
+ */
+export async function createWpHold(workspaceId, input, { staffName = "Staff", contact = null } = {}) {
+  if (input.room === "library") throw new AppError("Holds aren't allowed on the Library.", 422, "HOLD_NOT_ALLOWED");
+  if (!env.BANYAN_CRM_TOKEN) throw new AppError(WP_SYNC_NOT_CONFIGURED_MESSAGE, 503, "WP_BOOKING_NOT_CONFIGURED");
+  const notes = String(input.notes || "").trim();
+  const prefix = `Held by CRM for ${staffName}`;
+  let res;
+  try {
+    res = await fetch(new URL("crm/hold", env.BANYAN_WP_API_URL), {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-Banyan-Token": env.BANYAN_CRM_TOKEN },
+      body: JSON.stringify({
+        room: input.room, date: input.date, start: HOLD_HH(input.start), hours: input.hours, hold_hours: input.holdHours,
+        ...(contact ? { contact: { name: [contact.firstName, contact.lastName].filter(Boolean).join(" "), email: contact.email || "" } } : {}),
+        notes: (notes ? `${prefix} – ${notes}` : prefix).slice(0, 1000),
+        staff: staffName,
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+  } catch (error) {
+    throw new AppError(`WordPress is unreachable: ${error.message}`, 502, "WP_BOOKING_UNREACHABLE");
+  }
+  const json = await res.json().catch(() => ({}));
+  if (res.status === 404 && json?.code === "rest_no_route") throw new AppError(WP_HOLD_UNSUPPORTED, 501, "WP_HOLD_UNSUPPORTED");
+  if (!res.ok) throw new AppError(json?.message || `WordPress returned ${res.status}.`, [400, 409, 422].includes(res.status) ? res.status : 502, "WP_HOLD_FAILED");
+  // { ref, hold_expires_at, booking } where booking is the GET /bookings/{ref} shape (or its inner booking).
+  const payload = json?.booking?.booking ? json.booking : json?.booking?.ref ? { ...json, booking: json.booking } : null;
+  const ref = String(json?.ref || payload?.booking?.ref || "").toUpperCase();
+  if (!ref) throw new AppError("WordPress didn't return the hold reference.", 502, "WP_HOLD_FAILED");
+  let booking = null;
+  try {
+    if (payload) ({ booking } = await upsertWpBooking(payload, { origin: "snapshot", event: "booking.hold", context: await getWpBookingContext() }));
+  } catch (error) {
+    console.error("[wp-bookings] hold upsert:", error.message);
+  }
+  if (!booking) {
+    await syncWpRef(ref).catch((error) => console.error("[wp-bookings] sync after hold:", error.message));
+    booking = await Booking.findOne({ workspaceId, externalRef: ref });
+  }
+  if (booking && contact && String(booking.contactId || "") !== String(contact._id)) {
+    await Booking.updateOne({ _id: booking._id }, { $set: { contactId: contact._id, ...(contact.companyId ? { companyId: contact.companyId } : {}) } });
+  }
+  const fresh = await Booking.findOne({ workspaceId, externalRef: ref }).populate("contactId", "firstName lastName email phone").lean();
+  const holdExpiresAt = json?.hold_expires_at || fresh?.holdExpiresAt || null;
+  return { ref, holdExpiresAt: holdExpiresAt ? new Date(holdExpiresAt).toISOString() : null, booking: fresh ? toRoomBookingRow(fresh) : { ref } };
+}
+
+/** POST /room-bookings/:ref/release -> WordPress POST crm/release/{ref}; 409 when it isn't held. */
+export async function releaseWpHold(ref, staffName = "Staff") {
+  if (!env.BANYAN_CRM_TOKEN) throw new AppError(WP_SYNC_NOT_CONFIGURED_MESSAGE, 503, "WP_BOOKING_NOT_CONFIGURED");
+  const clean = String(ref || "").trim().toUpperCase();
+  if (!REF_RX.test(clean)) throw new AppError("ref must look like BNY-XXXXXX.", 400, "INVALID_REF");
+  let res;
+  try {
+    res = await fetch(new URL(`crm/release/${encodeURIComponent(clean)}`, env.BANYAN_WP_API_URL), {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-Banyan-Token": env.BANYAN_CRM_TOKEN },
+      body: JSON.stringify({ staff: staffName }),
+      signal: AbortSignal.timeout(30000),
+    });
+  } catch (error) {
+    throw new AppError(`WordPress is unreachable: ${error.message}`, 502, "WP_BOOKING_UNREACHABLE");
+  }
+  const json = await res.json().catch(() => ({}));
+  if (res.status === 404 && json?.code === "rest_no_route") throw new AppError(WP_HOLD_UNSUPPORTED, 501, "WP_HOLD_UNSUPPORTED");
+  if (!res.ok) throw new AppError(json?.message || `WordPress returned ${res.status}.`, [400, 404, 409].includes(res.status) ? res.status : 502, "WP_RELEASE_FAILED");
+  await syncWpRef(clean).catch((error) => console.error("[wp-bookings] sync after release:", error.message));
+  return { ref: clean, released: true, ...(json?.status ? { status: json.status } : {}) };
 }

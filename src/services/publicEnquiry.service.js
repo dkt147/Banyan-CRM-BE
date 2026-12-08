@@ -1,4 +1,5 @@
 import { Activity } from "../models/Activity.js";
+import { applyContactPreference } from "../utils/contactPreference.js";
 import { Contact } from "../models/Contact.js";
 import { Deal } from "../models/Deal.js";
 import { Pipeline } from "../models/Pipeline.js";
@@ -371,6 +372,7 @@ export async function createPublicEnquiry(payload, options = {}) {
       notes: payload.notes || undefined,
       language: "en",
       metadata: { websiteEnquiry: true, website: env.PUBLIC_WEBSITE_URL },
+      ...preferenceOf(payload),
     });
   } else {
     contact.firstName = payload.firstName;
@@ -380,6 +382,7 @@ export async function createPublicEnquiry(payload, options = {}) {
     if (!contact.source) contact.source = "website";
     contact.tags = [...new Set([...(contact.tags || []), tag])];
     if (payload.notes && !contact.notes) contact.notes = payload.notes;
+    applyContactPreference(contact, payload); // 8 Dec, B
     const existingOwnerIsActive = contact.ownerId
       ? await User.exists({
           _id: contact.ownerId,
@@ -525,4 +528,11 @@ export async function createPublicEnquiry(payload, options = {}) {
     })),
     followUpTaskId: followUpTask ? String(followUpTask._id) : null,
   };
+}
+
+/** whatsapp / preferredChannel / opt-in fields for a new contact (8 Dec, B). */
+function preferenceOf(payload) {
+  const out = {};
+  applyContactPreference(out, payload);
+  return out;
 }

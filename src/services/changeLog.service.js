@@ -29,7 +29,7 @@ const LABELS = {
   currency: "Currency", productType: "Product", source: "Source", expectedCloseDate: "Expected close date",
   membershipStartAt: "Membership start", membershipEndAt: "Membership end", status: "Status", lostReason: "Lost reason",
   description: "Description", nextActionAt: "Next action", title: "Title", firstName: "First name", lastName: "Last name",
-  email: "Email", phone: "Phone", whatsapp: "WhatsApp", jobTitle: "Job title", tags: "Tags", language: "Language",
+  email: "Email", phone: "Phone", whatsapp: "WhatsApp", preferredChannel: "Preferred contact method", jobTitle: "Job title", tags: "Tags", language: "Language",
   notes: "Notes", isArchived: "Archived", birthday: "Birthday", name: "Name", legalName: "Legal name",
   industry: "Industry", website: "Website", address: "Address", meetingRoomCreditHours: "Meeting room credits (h/month)",
   dueAt: "Due", priority: "Priority", snoozedUntil: "Snoozed until", marketingConsentAt: "Marketing consent",

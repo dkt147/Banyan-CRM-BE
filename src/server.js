@@ -10,12 +10,16 @@ import { runPartnerBlocksJob } from "./services/partnerBlocks.service.js";
 import { relabelTestEvents } from "./services/roomCalendar.service.js";
 import { runXeroInvoiceSyncJob } from "./services/xeroInvoiceSync.service.js";
 import { runEventbriteSyncJob } from "./services/eventbriteSync.service.js";
+import { runPromptJobs } from "./services/prompts.service.js";
 await connectDatabase();
 app.listen(env.PORT, () => {
   console.log(`Banyan API listening on ${env.PORT}`);
   // Check renewal reminders hourly; metadata markers make the job idempotent.
   setTimeout(() => runMembershipRenewalJobs(), 15_000);
   setInterval(() => runMembershipRenewalJobs(), 60 * 60 * 1000).unref();
+  // Suggested messages (8 Dec, A): hourly, does nothing before 07:00 HK; dedupeKey keeps it idempotent.
+  setTimeout(() => runPromptJobs().catch((e) => console.error("[prompts] job:", e.message)), 100_000);
+  setInterval(() => runPromptJobs().catch((e) => console.error("[prompts] job:", e.message)), 60 * 60 * 1000).unref();
   // Google Calendar sync runs every 5 minutes when an authorized integration exists.
   setTimeout(() => pollGoogleCalendars(), 30_000);
   setInterval(() => pollGoogleCalendars(), 5 * 60 * 1000).unref();

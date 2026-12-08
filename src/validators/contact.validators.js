@@ -47,6 +47,9 @@ export const createContactSchema = z.object({
 
   whatsapp: z.string().trim().max(50).nullable().optional(),
 
+  // 8 Dec, B: "email" | "whatsapp" | null.
+  preferredChannel: z.enum(["email", "whatsapp"]).nullable().optional(),
+
   jobTitle: z.string().trim().max(150).nullable().optional(),
 
   companyId: objectId.nullable().optional(),

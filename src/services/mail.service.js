@@ -34,7 +34,7 @@ export async function sendWorkspaceEmail(workspaceId, { to, subject, text, html,
 const personName = (c) => `${c?.firstName || ""} ${c?.lastName || ""}`.trim();
 
 /** Saves a sent email as the composer does. Never throws; returns the Message or null. */
-export async function recordOutboundEmail(workspaceId, { sent, contact, to, subject, text, html, trigger }) {
+export async function recordOutboundEmail(workspaceId, { sent, contact, to, subject, text, html, trigger, automatic = true, senderName = "Banyan Workspace" }) {
   try {
     const sentAt = new Date();
     const threadId = sent?.threadId || sent?.id;
@@ -58,7 +58,7 @@ export async function recordOutboundEmail(workspaceId, { sent, contact, to, subj
       workspaceId,
       conversationId: conversation._id,
       direction: "outbound",
-      senderName: "Banyan Workspace",
+      senderName,
       senderAddress: sent?.from || "",
       body: text || htmlToText(html || "") || subject || "(no text)",
       sentAt,
@@ -69,7 +69,7 @@ export async function recordOutboundEmail(workspaceId, { sent, contact, to, subj
         gmailThreadId: threadId || "",
         to: recipient,
         subject,
-        automatic: true,
+        automatic,
         trigger,
       },
     });
@@ -80,8 +80,9 @@ export async function recordOutboundEmail(workspaceId, { sent, contact, to, subj
 }
 
 /** Customer email: send, then save it on the contact's Emails tab. Same return as sendWorkspaceEmail. */
-export async function sendCustomerEmail(workspaceId, { contact, to, subject, text, html, label, trigger }) {
+// automatic: false for emails staff chose to send (suggested messages, 8 Dec).
+export async function sendCustomerEmail(workspaceId, { contact, to, subject, text, html, label, trigger, automatic = true, senderName }) {
   const sent = await sendWorkspaceEmail(workspaceId, { to, subject, text, html, label });
-  if (sent) sent.message = await recordOutboundEmail(workspaceId, { sent, contact, to, subject, text, html, trigger });
+  if (sent) sent.message = await recordOutboundEmail(workspaceId, { sent, contact, to, subject, text, html, trigger, automatic, ...(senderName ? { senderName } : {}) });
   return sent;
 }

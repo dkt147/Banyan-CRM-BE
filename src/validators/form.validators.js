@@ -5,7 +5,7 @@ import { tagsInputSchema } from "./contact.validators.js";
 export const FORM_TYPES = ["enquiry", "contact", "walk_in", "newsletter"];
 export const FIELD_TYPES = ["text", "email", "tel", "textarea", "checkboxes", "select"];
 // source: "How did you hear about us?" (contact.source when empty); newsletterOptIn: Yes/No marketing consent.
-export const MAP_TO = ["firstName", "lastName", "email", "phone", "company", "interests", "notes", "source", "newsletterOptIn"];
+export const MAP_TO = ["firstName", "lastName", "email", "phone", "company", "interests", "notes", "source", "newsletterOptIn", "whatsapp", "preferredChannel"];
 export const FORM_LAYOUTS = ["centered", "image-left"];
 const hexColor = z.string().trim().regex(/^#[0-9A-Fa-f]{6}$/, "Colours are hex values like #2D5F4C.");
 const designSchema = z

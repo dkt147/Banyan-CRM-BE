@@ -11,6 +11,7 @@ import { Template } from "../models/Template.js";
 import { looksLikeHtml } from "../utils/mail.js";
 import { sendCustomerEmail } from "./mail.service.js";
 import { renderString, templateValues } from "./template.service.js";
+import { automaticRenewalEmailsFor } from "./prompts.service.js";
 
 let running = false;
 const DAY = 86400000;
@@ -62,6 +63,8 @@ export async function runMembershipRenewalJobs() {
       if (!contact) continue;
       if (isVirtualOffice) {
         if (!contact.email) continue;
+        // 8 Dec: off unless the workspace turns automaticRenewalEmails on; the "renewal" suggestion replaces it.
+        if (!(await automaticRenewalEmailsFor(membership.workspaceId))) continue;
         try {
           const sent = await sendRenewalEmail(membership.workspaceId, contact, days, expiry);
           if (!sent) continue; // Gmail must be connected before direct customer emails can be sent.
@@ -82,6 +85,7 @@ export async function runMembershipRenewalJobs() {
     // Virtual Office contracts are tracked on deals until/if a Membership record is created.
     const virtualPipelines = await Pipeline.find({ key: "virtual-office", isActive: true }).select("_id workspaceId").lean();
     for (const pipeline of virtualPipelines) {
+      if (!(await automaticRenewalEmailsFor(pipeline.workspaceId))) continue; // 8 Dec, see above
       const activeStage = await PipelineStage.findOne({ workspaceId: pipeline.workspaceId, pipelineId: pipeline._id, key: "active", isActive: true }).select("_id").lean();
       if (!activeStage) continue;
       const deals = await Deal.find({ workspaceId: pipeline.workspaceId, pipelineId: pipeline._id, stageId: activeStage._id, membershipEndAt: { $ne: null } }).populate("contactId").limit(1000);

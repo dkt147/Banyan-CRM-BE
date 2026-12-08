@@ -6,7 +6,7 @@ import { writeAudit } from "./audit.js";
  * Recorded: endpoint, HTTP status, error code, message, room, date and the staff user (AuditLog.actorId).
  * Never the customer's name, email, phone or notes. Nothing is sent to WordPress.
  */
-export const FAILURE_PATHS = ["/checkout", "/credit-booking", "/sync"];
+export const FAILURE_PATHS = ["/checkout", "/credit-booking", "/sync", "/hold"];
 
 const EMAIL_RX = /[^\s@"'<>()]+@[^\s@"'<>()]+\.[a-z]{2,}/gi;
 const PHONE_RX = /\+?\d[\d\s().-]{6,}\d/g;

@@ -10,6 +10,7 @@
  *   - a timeline entry (live purchases only).
  * A full refund (charge.refunded) marks the deal lost ("Refunded in Stripe"); a partial one adds a note.
  */
+import { isReturningCustomer } from "./customerHistory.service.js";
 import { env } from "../config/env.js";
 import { Activity } from "../models/Activity.js";
 import { Deal } from "../models/Deal.js";
@@ -65,7 +66,11 @@ async function recordPurchase(session, product, paidAt) {
   const { contact } = await findOrCreateContact(
     workspaceId,
     owner._id,
-    { firstName, lastName, email, phone: details.phone || undefined },
+    {
+      firstName, lastName, email, phone: details.phone || undefined,
+      // 8 Dec, B: optional, when the checkout passes them as session metadata.
+      whatsapp: session.metadata?.whatsapp, preferredChannel: session.metadata?.preferred_channel,
+    },
     { source: "website", tags: [live ? "website_booking" : "test_booking"] },
   );
 
@@ -100,6 +105,8 @@ async function recordPurchase(session, product, paidAt) {
         paymentReceivedConfirmed: true,
         paymentConfirmationSource: "stripe_payment_link",
         paymentConfirmedAt: paidAt,
+        // 8 Dec, G: first purchase or returning customer.
+        isReturning: await isReturningCustomer(workspaceId, contact._id, { before: paidAt }),
       },
     });
   } catch (error) {
