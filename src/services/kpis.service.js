@@ -188,15 +188,16 @@ async function membershipKpis(ws, { start, end }) {
     return { type, label: label(type), due: rows.length, renewed, rate: rate(renewed, rows.length) };
   });
 
-  // Referral: new memberships in the period whose contact or deal source mentions a referral.
+  // Referral: new memberships in the period whose contact was referred (referral link, 9 Dec F), or whose
+  // contact or deal source mentions a referral (referrals recorded by hand before the links).
   const fresh = all.filter((m) => m.startAt && new Date(m.startAt) >= start && new Date(m.startAt) < end);
   const contactIds = [...new Set(fresh.map((m) => String(m.contactId)))].map(oid);
   const [contacts, referralDeals] = await Promise.all([
-    Contact.find({ _id: { $in: contactIds } }).select("source").lean(),
+    Contact.find({ _id: { $in: contactIds } }).select("source referredBy").lean(),
     Deal.find({ workspaceId: ws, contactId: { $in: contactIds }, source: /referr/i }).select("contactId").lean(),
   ]);
   const referred = new Set([
-    ...contacts.filter((c) => /referr/i.test(c.source || "")).map((c) => String(c._id)),
+    ...contacts.filter((c) => c.referredBy || /referr/i.test(c.source || "")).map((c) => String(c._id)),
     ...referralDeals.map((d) => String(d.contactId)),
   ]);
   const referralRate = [...groupBy(fresh, typeOf)].map(([type, rows]) => {
@@ -213,7 +214,7 @@ async function membershipKpis(ws, { start, end }) {
     renewalDefinition: "Memberships whose end (or renewal) date fell in the period and has passed. Renewed: still running past that date, or the same contact started another membership within 30 days of it.",
     renewalNote: "Approximate: the CRM doesn't keep the history of end dates, so an extension is recognised only because the membership is still running.",
     referralRate,
-    referralDefinition: "Memberships that started in the period whose contact's source, or one of the contact's deals' source, mentions a referral.",
+    referralDefinition: "Memberships that started in the period whose contact came through a referral link (referredBy), or whose source, or one of whose deals' source, mentions a referral.",
   };
 }
 

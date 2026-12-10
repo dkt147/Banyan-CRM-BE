@@ -1,6 +1,7 @@
 import { Contact } from "../models/Contact.js";
 import { normalizePhone } from "../utils/phone.js";
 import { applyContactPreference } from "../utils/contactPreference.js";
+import { attributeReferral } from "./referral.service.js";
 
 /**
  * Find an existing workspace contact by email first, then by phone (digits only).
@@ -90,6 +91,14 @@ async function findOrCreateContactNow(workspaceId, ownerId, details, { source = 
   if (again.contact && String(again.contact._id) !== String(created._id)) {
     await Contact.deleteOne({ _id: created._id });
     return findOrCreateContactNow(workspaceId, ownerId, details, { source, tags }, { email, phone });
+  }
+  // Referral links (9 Dec, F): details.ref is attributed only to a contact this intake created.
+  if (details.ref) {
+    const referrer = await attributeReferral(workspaceId, created, details.ref, { source });
+    if (referrer) {
+      created.referredBy = referrer._id;
+      created.referredAt = new Date();
+    }
   }
   return { contact: created, created: true, matchedBy: null };
 }

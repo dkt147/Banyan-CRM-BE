@@ -10,9 +10,10 @@ export function createResourceService(Model, config = {}) {
     softDeleteField = null,
     validate = null, // optional (payload, existingDoc | null) => throws AppError
     afterChange = null, // optional async (workspaceId, { before, after, userId, action }) after a write
+    baseFilter = null, // optional filter every list/get/update/delete adds (e.g. hide private documents)
   } = config;
   function base(workspaceId) {
-    return { workspaceId };
+    return { workspaceId, ...(baseFilter || {}) };
   }
   async function list(workspaceId, query = {}) {
     const page = Math.max(Number(query.page) || 1, 1),
@@ -55,6 +56,8 @@ export function createResourceService(Model, config = {}) {
   async function create(workspaceId, userId, payload) {
     if (validate) validate(payload || {}, null);
     const data = { ...payload, workspaceId };
+    // Fields fixed by baseFilter can't be set through the generic routes.
+    if (baseFilter) for (const k of Object.keys(baseFilter)) delete data[k];
     if (ownerField && !data[ownerField]) data[ownerField] = userId;
     if (createdByField) data[createdByField] = userId;
     const doc = await Model.create(data);
@@ -64,6 +67,7 @@ export function createResourceService(Model, config = {}) {
   async function update(workspaceId, id, userId, payload) {
     const forbidden = new Set(["_id", "workspaceId", "createdAt", "updatedAt"]);
     if (ownerField) forbidden.add(ownerField);
+    for (const k of Object.keys(baseFilter || {})) forbidden.add(k);
     const patch = Object.fromEntries(
       Object.entries(payload).filter(([k]) => !forbidden.has(k)),
     );

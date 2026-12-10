@@ -10,11 +10,13 @@
 import { Conversation } from "../models/Conversation.js";
 import { Integration } from "../models/Integration.js";
 import { Message } from "../models/Message.js";
+import { Workspace } from "../models/Workspace.js";
+import { AppError } from "../utils/AppError.js";
 import { buildMime, htmlToText, toGmailRaw } from "../utils/mail.js";
 import { getProviderAccessToken, providerJson } from "./providerApi.service.js";
 
 /** Sends; returns { id, threadId, from } from Gmail, or false when Gmail isn't connected. */
-export async function sendWorkspaceEmail(workspaceId, { to, subject, text, html, label = "Gmail send" }) {
+export async function sendWorkspaceEmail(workspaceId, { to, cc, bcc, subject, text, html, label = "Gmail send" }) {
   const integration = await Integration.findOne({ workspaceId, provider: "gmail", status: "connected" }).lean();
   if (!integration) return false;
   const token = await getProviderAccessToken(workspaceId, "gmail");
@@ -24,7 +26,7 @@ export async function sendWorkspaceEmail(workspaceId, { to, subject, text, html,
     {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ raw: toGmailRaw(buildMime({ to, from, subject, text, html })) }),
+      body: JSON.stringify({ raw: toGmailRaw(buildMime({ to, from, cc, bcc, subject, text, html })) }),
     },
     label,
   );
@@ -34,7 +36,7 @@ export async function sendWorkspaceEmail(workspaceId, { to, subject, text, html,
 const personName = (c) => `${c?.firstName || ""} ${c?.lastName || ""}`.trim();
 
 /** Saves a sent email as the composer does. Never throws; returns the Message or null. */
-export async function recordOutboundEmail(workspaceId, { sent, contact, to, subject, text, html, trigger, automatic = true, senderName = "Banyan Workspace" }) {
+export async function recordOutboundEmail(workspaceId, { sent, contact, to, subject, text, html, trigger, automatic = true, senderName = "Banyan Workspace", copiedTo = null, copyMode = null }) {
   try {
     const sentAt = new Date();
     const threadId = sent?.threadId || sent?.id;
@@ -71,6 +73,9 @@ export async function recordOutboundEmail(workspaceId, { sent, contact, to, subj
         subject,
         automatic,
         trigger,
+        // Copy of customer emails (9 Dec, B).
+        copiedTo,
+        copyMode,
       },
     });
   } catch (error) {
@@ -82,7 +87,68 @@ export async function recordOutboundEmail(workspaceId, { sent, contact, to, subj
 /** Customer email: send, then save it on the contact's Emails tab. Same return as sendWorkspaceEmail. */
 // automatic: false for emails staff chose to send (suggested messages, 8 Dec).
 export async function sendCustomerEmail(workspaceId, { contact, to, subject, text, html, label, trigger, automatic = true, senderName }) {
-  const sent = await sendWorkspaceEmail(workspaceId, { to, subject, text, html, label });
-  if (sent) sent.message = await recordOutboundEmail(workspaceId, { sent, contact, to, subject, text, html, trigger, automatic, ...(senderName ? { senderName } : {}) });
+  const copy = await emailCopyFor(workspaceId, { to, automatic });
+  const sent = await sendWorkspaceEmail(workspaceId, { to, subject, text, html, label, ...(copy ? { [copy.mode]: copy.address } : {}) });
+  if (sent)
+    sent.message = await recordOutboundEmail(workspaceId, {
+      sent, contact, to, subject, text, html, trigger, automatic, ...(senderName ? { senderName } : {}),
+      copiedTo: copy?.address || null, copyMode: copy?.mode || null,
+    });
   return sent;
+}
+
+/* ---------- Copy of customer emails (9 Dec, B) ---------- */
+export const EMAIL_COPY_DEFAULTS = { enabled: false, address: null, mode: "cc", includeManual: false };
+const EMAIL = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/;
+
+export function emailCopySettings(settings) {
+  const s = settings?.emailCopy || {};
+  return {
+    enabled: s.enabled === true,
+    address: s.address || null,
+    mode: s.mode === "bcc" ? "bcc" : "cc",
+    includeManual: s.includeManual === true,
+  };
+}
+
+/** { address, mode } when this customer email gets a copy, else null. */
+export async function emailCopyFor(workspaceId, { to, automatic = true }) {
+  const ws = await Workspace.findById(workspaceId).select("settings.emailCopy").lean();
+  const s = emailCopySettings(ws?.settings);
+  if (!s.enabled || !s.address) return null;
+  if (!automatic && !s.includeManual) return null;
+  const recipients = String(to || "").toLowerCase().split(/[,;]/).map((x) => x.trim());
+  if (recipients.includes(s.address.toLowerCase())) return null;
+  return { address: s.address, mode: s.mode };
+}
+
+/** PATCH /workspace/email-copy -> { before, after }; 400 INVALID_SETTINGS. */
+export async function updateEmailCopySettings(workspaceId, body = {}) {
+  const ws = await Workspace.findById(workspaceId).select("settings");
+  if (!ws) throw new AppError("Workspace not found.", 404, "NOT_FOUND");
+  const before = emailCopySettings(ws.settings);
+  const next = { ...before };
+  const bad = (message) => new AppError(message, 400, "INVALID_SETTINGS");
+  if ("enabled" in body) {
+    if (typeof body.enabled !== "boolean") throw bad("enabled must be true or false.");
+    next.enabled = body.enabled;
+  }
+  if ("includeManual" in body) {
+    if (typeof body.includeManual !== "boolean") throw bad("includeManual must be true or false.");
+    next.includeManual = body.includeManual;
+  }
+  if ("mode" in body) {
+    if (!["cc", "bcc"].includes(body.mode)) throw bad('How must be "cc" or "bcc".');
+    next.mode = body.mode;
+  }
+  if ("address" in body) {
+    const a = body.address === null ? "" : String(body.address).trim().toLowerCase();
+    if (a && (a.length > 254 || !EMAIL.test(a))) throw bad("The copy address isn't a valid email address.");
+    next.address = a || null;
+  }
+  if (next.enabled && !next.address) throw bad("Enter the email address that gets the copy.");
+  ws.settings = { ...(ws.settings || {}), emailCopy: next };
+  ws.markModified("settings");
+  await ws.save();
+  return { before, after: next };
 }

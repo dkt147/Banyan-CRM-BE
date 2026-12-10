@@ -26,6 +26,7 @@ import { normalizeTags } from "../utils/contactTags.js";
 import { publicEnquirySchema } from "../validators/publicEnquiry.validators.js";
 import { findOrCreateContact } from "./contactMatching.service.js";
 import { sendWorkspaceEmail } from "./mail.service.js";
+import { attributeReferral } from "./referral.service.js";
 import { createPublicEnquiry, endOfDayInTimeZone, getIntakeContext, isKnownService, nextDayAtInTimeZone } from "./publicEnquiry.service.js";
 import { flodeskConsent, queueFlodeskForSubmission } from "./flodesk.service.js";
 
@@ -335,6 +336,8 @@ export async function processFormSubmission(form, body, meta = {}) {
     // Made by this submission: contacts are created after the submission record.
     const isNew = Boolean(contact.createdAt && contact.createdAt.getTime() >= submission.createdAt.getTime());
     await applyContactExtras(contact, form, mapped, consent, meta, { isNew });
+    // Referral links (9 Dec, F): only a contact this submission created is attributed.
+    if (isNew && (body.ref || mapped.ref)) await attributeReferral(form.workspaceId, contact, body.ref || mapped.ref, { source: "form" });
     await notifyStaff(form, owner, contact, values, dealIds[0]);
     submission.status = "processed";
     submission.contactId = contact._id;

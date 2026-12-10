@@ -7,9 +7,9 @@ import {
   getConnectedIntegration,
   getProviderAccessToken,
   providerJson,
-  requireEnvironment,
   isoDateOnly,
 } from "../services/providerApi.service.js";
+import { resolveAccountCode, resolveRevenueType, xeroAccountSettings } from "../services/xeroSettings.service.js";
 
 const XERO_API = "https://api.xero.com/api.xro/2.0";
 
@@ -98,7 +98,6 @@ async function getOrCreateXeroContact(workspaceId, contact) {
 }
 
 export const syncXeroInvoice = asyncHandler(async (req, res) => {
-  requireEnvironment("XERO_SALES_ACCOUNT_CODE");
   const invoice = await Invoice.findOne({
     _id: req.params.invoiceId,
     workspaceId: req.workspaceId,
@@ -126,6 +125,10 @@ export const syncXeroInvoice = asyncHandler(async (req, res) => {
     );
   }
 
+  // Sales account per type of sale (9 Dec, A2): resolved before anything is sent to Xero.
+  const { type: revenueType } = await resolveRevenueType(invoice);
+  const accountCode = resolveAccountCode(revenueType, await xeroAccountSettings(req.workspaceId));
+
   // Make sure the target tenant is connected before creating any accounting records.
   await getConnectedIntegration(req.workspaceId, "xero");
   const xeroContactId = await getOrCreateXeroContact(
@@ -140,11 +143,14 @@ export const syncXeroInvoice = asyncHandler(async (req, res) => {
     ).slice(0, 4000),
     Quantity: 1,
     UnitAmount: Number(invoice.subtotal || invoice.total || 0),
-    AccountCode: env.XERO_SALES_ACCOUNT_CODE,
+    AccountCode: accountCode,
   };
-  if (env.XERO_DEFAULT_TAX_TYPE) lineItem.TaxType = env.XERO_DEFAULT_TAX_TYPE;
-  if (Number(invoice.tax || 0) >= 0)
-    lineItem.TaxAmount = Number(invoice.tax || 0);
+  // Hong Kong has no sales tax: with no tax type set and no tax on the invoice, send NoTax.
+  const noTax = !env.XERO_DEFAULT_TAX_TYPE && Number(invoice.tax || 0) === 0;
+  if (!noTax) {
+    if (env.XERO_DEFAULT_TAX_TYPE) lineItem.TaxType = env.XERO_DEFAULT_TAX_TYPE;
+    if (Number(invoice.tax || 0) >= 0) lineItem.TaxAmount = Number(invoice.tax || 0);
+  }
 
   const xeroInvoice = {
     Type: "ACCREC",
@@ -155,7 +161,7 @@ export const syncXeroInvoice = asyncHandler(async (req, res) => {
       ? { InvoiceNumber: invoice.invoiceNumber.slice(0, 255) }
       : {}),
     CurrencyCode: String(invoice.currency || "HKD").toUpperCase(),
-    LineAmountTypes: "Exclusive",
+    LineAmountTypes: noTax ? "NoTax" : "Exclusive",
     LineItems: [lineItem],
     // Keep synced invoices in draft status to avoid issuing them without client approval.
     Status: "DRAFT",
@@ -189,7 +195,10 @@ export const syncXeroInvoice = asyncHandler(async (req, res) => {
       returnedInvoice.InvoiceNumber || invoice.invoiceNumber || "",
     xeroStatus: returnedInvoice.Status || "DRAFT",
     xeroSyncedAt: new Date(),
+    xeroAccountCode: accountCode,
+    xeroRevenueType: revenueType,
   };
+  invoice.markModified("metadata");
   await invoice.save();
 
   return res.json({
@@ -200,6 +209,8 @@ export const syncXeroInvoice = asyncHandler(async (req, res) => {
       xeroInvoiceNumber: returnedInvoice.InvoiceNumber || null,
       xeroStatus: returnedInvoice.Status || "DRAFT",
       syncedAt: invoice.metadata.xeroSyncedAt,
+      accountCode,
+      revenueType,
     },
   });
 });

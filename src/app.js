@@ -58,6 +58,11 @@ import resourcesRoutes from "./routes/resources.routes.js";
 import relatedRoutes from "./routes/related.routes.js";
 import searchRoutes from "./routes/search.routes.js";
 import formsRoutes from "./routes/forms.routes.js";
+import importRoutes from "./routes/imports.routes.js";
+import tourRoutes from "./routes/tours.routes.js";
+import applicationRoutes from "./routes/applications.routes.js";
+import privateDocumentRoutes from "./routes/privateDocuments.routes.js";
+import referralRoutes from "./routes/referrals.routes.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -96,6 +101,11 @@ app.use("/api/v1/companies", companyRoutes);
 app.use("/api/v1/credits", creditRoutes);
 app.use("/api/v1/prompts", promptRoutes);
 app.use("/api/v1/waitlist", waitlistRoutes);
+// Round 9 Dec: member import, tours, VO applications, referral settings.
+app.use("/api/v1/imports", importRoutes);
+app.use("/api/v1/tours", tourRoutes);
+app.use("/api/v1/applications", applicationRoutes);
+app.use("/api/v1/referrals", referralRoutes);
 app.use("/api/v1/contacts/:id/day-passes", contactDayPassRoutes);
 app.use("/api/v1/day-passes", dayPassListRoutes);
 app.use("/api/v1/notes", notesRoutes);
@@ -133,6 +143,8 @@ app.use("/api/v1/automations", automationRoutes);
 app.use("/api/v1/integrations", integrationRoutes);
 app.use("/api/v1/notifications", notificationRoutes);
 
+// Private VO documents (signed links) before the generic document routes (9 Dec, E).
+app.use("/api/v1/documents", privateDocumentRoutes);
 app.use("/api/v1/documents", documentRoutes);
 app.use("/api/v1/audit-logs", auditLogRoutes);
 app.use("/api/v1/dashboard", dashboardRoutes);

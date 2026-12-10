@@ -24,6 +24,7 @@ import { findOrCreateContact } from "./contactMatching.service.js";
 import { queueRoomCalendarSync } from "./roomCalendar.service.js";
 import { refundCreditsForBooking } from "./credits.service.js";
 import { isReturningCustomer } from "./customerHistory.service.js";
+import { discountApplied, markReferralDiscountUsed } from "./referral.service.js";
 
 /* ---------- business rules (spec §3; no config endpoint exists in WordPress) ---------- */
 export const WP_ROOMS = [
@@ -113,7 +114,11 @@ export function mapWpPayload(payload) {
           firstName: customer.first_name, lastName: customer.last_name, email: customer.email, phone: customer.phone,
           // 8 Dec, B: checkout fields (WP plugin round 8 Dec); either spelling is accepted.
           whatsapp: customer.whatsapp, preferredChannel: customer.preferred_channel ?? customer.preferredChannel,
+          // 9 Dec, F: the referral code (top-level "ref"; booking.ref is the booking reference).
+          ref: payload?.ref ?? payload?.referral_code ?? customer.ref ?? customer.referral_code ?? undefined,
         },
+    // 9 Dec, F: kept out of mapped.wp so old bookings are not seen as changed.
+    referralDiscountApplied: discountApplied(payload?.referral_discount_applied ?? b.referral_discount_applied),
     fields: {
       externalRef: ref,
       source: "website",
@@ -324,6 +329,9 @@ export async function upsertWpBooking(payload, { origin = "snapshot", event = nu
       if (error.code !== "CONTACT_IDENTIFIER_REQUIRED") throw error;
     }
   }
+
+  // 9 Dec, F: a paid booking that used the referral discount (no-op once set).
+  if (mapped.referralDiscountApplied && mapped.wpStatus === "paid" && booking.contactId) await markReferralDiscountUsed(workspaceId, booking.contactId);
 
   const { lastEvent: _e, lastSyncedAt: _s, ...previousWp } = booking.metadata?.wp || {};
   const changed = created || booking.isModified() || JSON.stringify(previousWp) !== JSON.stringify(mapped.wp);

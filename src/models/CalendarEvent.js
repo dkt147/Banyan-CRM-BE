@@ -26,13 +26,21 @@ const schema = new mongoose.Schema(
     externalEventId: String,
     status: {
       type: String,
-      enum: ["scheduled", "cancelled", "completed"],
+      // Tours (9 Dec, D) use requested | confirmed | done | no_show | cancelled.
+      enum: ["scheduled", "cancelled", "completed", "requested", "confirmed", "done", "no_show"],
       default: "scheduled",
     },
     notes: String,
+    // Tours (9 Dec, D1).
+    interest: { type: String, enum: ["hot_desk", "dedicated_desk", "private_office", "virtual_office", "meeting_room", "events", "other", null], default: undefined },
+    teamSize: { type: Number, min: 1, max: 10000, default: undefined },
+    source: { type: String, enum: ["website", "crm", null], default: undefined },
+    requestedNote: { type: String, maxlength: 200, default: undefined },
+    outcome: { type: String, maxlength: 2000, default: undefined },
     metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
   },
   { timestamps: true },
 );
 schema.index({ workspaceId: 1, startAt: 1 });
+schema.index({ workspaceId: 1, type: 1, status: 1, startAt: 1 }); // tours (9 Dec, D)
 export const CalendarEvent = mongoose.model("CalendarEvent", schema);

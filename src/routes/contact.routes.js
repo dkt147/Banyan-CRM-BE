@@ -15,6 +15,7 @@ import { MAX_TAGS_PER_CONTACT, TAG_PATTERN } from "../utils/contactTags.js";
 import { listContactTags } from "../services/contactTags.service.js";
 import { contactBirthdays } from "../services/birthdays.service.js";
 import { adjustCredits, contactCredits } from "../services/credits.service.js";
+import { ensureReferralCode, getContactReferral } from "../services/referral.service.js";
 
 const router = Router();
 
@@ -64,6 +65,22 @@ router.post(
   requirePermission("credits.adjust"),
   asyncHandler(async (req, res) => {
     res.status(201).json({ success: true, data: await adjustCredits(req.workspaceId, { type: "contact", id: req.params.contactId }, req.body || {}, req.user) });
+  }),
+);
+
+// Referral link (9 Dec, F): GET the card, POST creates the code if missing (idempotent).
+router.get(
+  "/:contactId/referral",
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await getContactReferral(req.workspaceId, req.params.contactId) });
+  }),
+);
+router.post(
+  "/:contactId/referral",
+  requirePermission("records.write"),
+  asyncHandler(async (req, res) => {
+    await ensureReferralCode(req.workspaceId, req.params.contactId);
+    res.json({ success: true, data: await getContactReferral(req.workspaceId, req.params.contactId) });
   }),
 );
 

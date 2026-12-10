@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { REVENUE_TYPE_KEYS } from "../utils/revenueTypes.js";
 const schema = new mongoose.Schema(
   {
     workspaceId: {
@@ -30,6 +31,8 @@ const schema = new mongoose.Schema(
       index: true,
     },
     recurring: { type: Boolean, default: false },
+    // Xero sales account type (9 Dec, A2). null = worked out at sync from the membership or source.
+    revenueType: { type: String, enum: [...REVENUE_TYPE_KEYS, null], default: null },
     source: String,
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

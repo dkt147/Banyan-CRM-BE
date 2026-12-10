@@ -17,6 +17,7 @@ import { Deal } from "../models/Deal.js";
 import { Pipeline } from "../models/Pipeline.js";
 import { PipelineStage } from "../models/PipelineStage.js";
 import { findOrCreateContact } from "./contactMatching.service.js";
+import { discountApplied, markReferralDiscountUsed } from "./referral.service.js";
 import { getIntakeContext } from "./publicEnquiry.service.js";
 
 export const DAY_PASS_PRODUCTS = {
@@ -70,10 +71,13 @@ async function recordPurchase(session, product, paidAt) {
       firstName, lastName, email, phone: details.phone || undefined,
       // 8 Dec, B: optional, when the checkout passes them as session metadata.
       whatsapp: session.metadata?.whatsapp, preferredChannel: session.metadata?.preferred_channel,
+      // 9 Dec, F: referral code, when the checkout passes it as session metadata.
+      ref: session.metadata?.ref || session.metadata?.referral_code || undefined,
     },
     { source: "website", tags: [live ? "website_booking" : "test_booking"] },
   );
 
+  if (discountApplied(session.metadata?.referral_discount_applied)) await markReferralDiscountUsed(workspaceId, contact._id, paidAt);
   const value = Number(session.amount_total || 0) / 100;
   const currency = String(session.currency || "hkd").toUpperCase();
   let deal;

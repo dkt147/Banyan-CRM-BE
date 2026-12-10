@@ -49,6 +49,11 @@ const schema = new mongoose.Schema(
     unsubscribedAt: { type: Date, default: null },
     lastEngagedAt: { type: Date, default: null },
     whatsappOptInAt: { type: Date, default: null },
+    // Referral links (9 Dec, F): code is unique per workspace (partial index below).
+    referralCode: { type: String, default: undefined },
+    referredBy: { type: mongoose.Schema.Types.ObjectId, ref: "Contact", default: null, index: true },
+    referredAt: { type: Date, default: null },
+    referralDiscountUsedAt: { type: Date, default: null },
   },
   { timestamps: true, toJSON: { virtuals: true } },
 );
@@ -96,6 +101,10 @@ schema.index({ workspaceId: 1, createdAt: -1 });
 schema.index({ workspaceId: 1, birthdayMonthDay: 1 });
 schema.index({ workspaceId: 1, phoneNormalized: 1 });
 schema.index({ workspaceId: 1, lastEngagedAt: 1 });
+schema.index(
+  { workspaceId: 1, referralCode: 1 },
+  { unique: true, partialFilterExpression: { referralCode: { $type: "string" } }, name: "referral_code_unique" },
+);
 // The contact's own `language` field ("zh", …) must not be read as the text-search
 // language: MongoDB rejects unsupported values and the write fails. The migration drops
 // the old index (firstName_text_lastName_text_email_text) that had this problem.

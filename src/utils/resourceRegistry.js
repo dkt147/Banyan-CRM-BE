@@ -280,6 +280,8 @@ const defs = {
     {
       searchable: ["name", "type", "mimeType"],
       filters: ["type", "contactId", "companyId", "dealId", "agreementId"],
+      // VO application documents (9 Dec, E) are only reachable through /applications and signed links.
+      baseFilter: { private: { $ne: true } },
       sortFields: ["createdAt", "name"],
       createdByField: "uploadedBy",
       populate: [

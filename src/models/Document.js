@@ -22,8 +22,15 @@ const schema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
+    // Private files (9 Dec, E): stored in GridFS (bucket privateFiles), never at a public URL.
+    storage: { type: String, enum: ["url", "gridfs"], default: undefined },
+    kind: { type: String, enum: ["id_document", "br_certificate", "ci_certificate", "address_proof", "other"], default: undefined },
+    contentType: String,
+    private: { type: Boolean, default: false },
+    applicationId: { type: mongoose.Schema.Types.ObjectId, ref: "Application", default: undefined },
     metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
   },
   { timestamps: true },
 );
+schema.index({ workspaceId: 1, applicationId: 1 });
 export const Document = mongoose.model("Document", schema);

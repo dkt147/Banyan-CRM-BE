@@ -218,7 +218,7 @@ export async function getRelatedRecords({ type, id, workspaceId, userId, limit =
         }),
       }),
     ),
-    section(Document, scope.files, {
+    section(Document, { $and: [scope.files, { private: { $ne: true } }] }, {
       ...opts,
       sort: { createdAt: -1 },
       select: "name type mimeType size url createdAt",

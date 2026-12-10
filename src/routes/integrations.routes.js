@@ -7,6 +7,8 @@ import { whatsappStatus } from "../services/whatsapp.service.js";
 import { gmailDiagnostics } from "../services/gmailDiagnostics.service.js";
 import { ensureEventbriteWebhook, eventbriteStatus, syncEventbrite } from "../services/eventbriteSync.service.js";
 import { resourceRouter } from "./resource.routes.js";
+import { getXeroSettings, listXeroAccounts, updateXeroSettings } from "../services/xeroSettings.service.js";
+import { writeAudit } from "../utils/audit.js";
 import { resourceRegistry } from "../utils/resourceRegistry.js";
 import {
   callbackUrls,
@@ -49,6 +51,29 @@ r.get("/docusign/callback", docusignCallback);
 
 // Provider operational APIs are kept separate from the generic integration CRUD endpoints.
 r.get("/xero/status", requireAuth, getXeroStatus);
+// Sales account per type of sale (9 Dec, A1).
+r.get(
+  "/xero/settings",
+  requireAuth,
+  asyncHandler(async (req, res) => res.json({ success: true, data: await getXeroSettings(req.workspaceId) })),
+);
+r.patch(
+  "/xero/settings",
+  requireAuth,
+  requirePermission("workspace.manage"),
+  asyncHandler(async (req, res) => {
+    const { before, after } = await updateXeroSettings(req.workspaceId, req.body || {});
+    await writeAudit(req, { action: "xero_settings.update", entityType: "workspace", entityId: req.workspaceId, before, after });
+    res.json({ success: true, data: await getXeroSettings(req.workspaceId) });
+  }),
+);
+r.get(
+  "/xero/accounts",
+  requireAuth,
+  asyncHandler(async (req, res) =>
+    res.json({ success: true, data: await listXeroAccounts(req.workspaceId, { fresh: String(req.query.fresh) === "true" }) }),
+  ),
+);
 // Pull invoices made in Xero into the CRM (26 Nov, E). Read-only towards Xero.
 r.post(
   "/xero/sync-invoices",

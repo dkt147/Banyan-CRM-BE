@@ -8,6 +8,7 @@ import { Invoice } from "../models/Invoice.js";
 import { Payment } from "../models/Payment.js";
 import { AppError } from "../utils/AppError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { REVENUE_TYPE_KEYS } from "../utils/revenueTypes.js";
 
 const r = Router();
 r.use(requireAuth);
@@ -16,6 +17,19 @@ r.use(requireAuth);
 r.post("/:id/payment-link", createInvoicePaymentLink);
 r.patch("/:id/pay", c.markPaid);
 r.post("/mark-overdue", c.overdue);
+
+// Xero sale type (9 Dec, A2): one of the 8 types, or null / "" for "Automatic".
+function checkRevenueType(req, _res, next) {
+  if (req.body && "revenueType" in req.body) {
+    const v = req.body.revenueType;
+    if (v === "" || v === null) req.body.revenueType = null;
+    else if (!REVENUE_TYPE_KEYS.includes(v))
+      return next(new AppError(`Xero account type must be one of: ${REVENUE_TYPE_KEYS.join(", ")}, or empty for automatic.`, 400, "VALIDATION_ERROR"));
+  }
+  next();
+}
+r.post("/", checkRevenueType);
+r.patch("/:id", checkRevenueType);
 
 // Only the verified payment webhook may transition an unpaid invoice to paid.
 r.post(

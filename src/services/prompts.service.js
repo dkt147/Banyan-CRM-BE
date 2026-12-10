@@ -147,6 +147,19 @@ export const PROMPT_RULES = {
     label: "Space available (waitlist)", description: "Created from the waitlist (POST /waitlist/notify).", category: "waitlist_available", auto: false, settings: {},
     builtin: { subject: "Space available at Banyan", body: "Hi {{firstName}},\n\nGood news: a {{product}} for {{seats}} has become available at Banyan Workspace. Would you like to come and see it?" },
   },
+  // 9 Dec, G: manual kinds created from Tours and VO applications.
+  tour_confirmation: {
+    label: "Tour confirmation", description: "Created when a tour request is confirmed (Tours page).", category: "follow_up", auto: false, settings: {},
+    builtin: { subject: "Your tour of Banyan Workspace: {{tourDate}}", body: "Hi {{firstName}},\n\nThank you for your interest in Banyan Workspace. Your tour is confirmed for {{tourDate}} at {{tourTime}} (Hong Kong time).\n\nJust reply to this message if you need to change the time. We look forward to showing you around." },
+  },
+  vo_welcome: {
+    label: "Virtual Office welcome", description: "Created when a Virtual Office application is approved.", category: "virtual_office", auto: false, settings: {},
+    builtin: { subject: "Welcome to Banyan Workspace", body: "Hi {{firstName}},\n\nWelcome to Banyan! Your Virtual Office ({{planName}}) for {{companyName}} starts on {{startDate}}, and from then you can use Banyan Workspace as your registered business address.\n\nMail handling: {{mailHandling}}. Letters and parcels can be collected from the front desk during opening hours; please bring photo ID.\n\nJust reply if you have any questions." },
+  },
+  vo_documents_needed: {
+    label: "Virtual Office: documents needed", description: "Created when staff ask a Virtual Office applicant for more information.", category: "virtual_office", auto: false, settings: {},
+    builtin: { subject: "Your Virtual Office application", body: "Hi {{firstName}},\n\nThank you for your Virtual Office application. To finish it we still need a few more details." },
+  },
   promotion: {
     label: "Promotion", description: "Created in bulk (POST /prompts/bulk).", category: "promotion", auto: false, settings: {},
     builtin: { subject: "News from Banyan Workspace", body: "Hi {{firstName}},\n\nWe have an offer we think you'll like. Reply to this message to find out more." },
@@ -188,7 +201,11 @@ async function chooseTemplate(workspaceId, kind, config, templateId = null) {
     const t = await Template.findOne({ _id: id, workspaceId, isActive: { $ne: false } }).lean();
     if (t) return t;
   }
-  return Template.findOne({ workspaceId, category: PROMPT_RULES[kind].category, isActive: { $ne: false } }).sort({ updatedAt: -1 }).lean();
+  // Several kinds can share a category (9 Dec: vo_welcome, vo_documents_needed): prefer the template
+  // named after the rule, then the newest in the category.
+  const inCategory = await Template.find({ workspaceId, category: PROMPT_RULES[kind].category, isActive: { $ne: false } }).sort({ updatedAt: -1 }).lean();
+  const label = PROMPT_RULES[kind].label.toLowerCase();
+  return inCategory.find((t) => String(t.name || "").trim().toLowerCase() === label) || inCategory[0] || null;
 }
 
 /** { subject, body, whatsapp } for a contact, with {{variables}} filled. */
@@ -488,7 +505,8 @@ const EVALUATORS = {
 async function recentTours(ws, { today }) {
   const from = new Date(toUtcDay(addDays(today, -7)).getTime() - 8 * 3600000);
   const to = new Date(toUtcDay(today).getTime() - 8 * 3600000);
-  return CalendarEvent.find({ workspaceId: ws, type: "tour", status: { $ne: "cancelled" }, contactId: { $ne: null }, startAt: { $gte: from, $lt: to } })
+  // 9 Dec, D: requested, no-show and cancelled tours didn't happen.
+  return CalendarEvent.find({ workspaceId: ws, type: "tour", status: { $nin: ["cancelled", "requested", "no_show"] }, contactId: { $ne: null }, startAt: { $gte: from, $lt: to } })
     .select("contactId startAt").lean();
 }
 
