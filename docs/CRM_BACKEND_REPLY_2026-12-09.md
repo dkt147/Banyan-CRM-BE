@@ -392,3 +392,20 @@ The referral fields are kept out of the booking's stored WordPress copy, so exis
   3. On Render, add its signing secret to `STRIPE_WEBHOOK_SECRET` after a comma, then redeploy.
 - **Check it worked:** make a test purchase on the draft page with Stripe's test card. A test day pass deal (`isTest`, contact tagged `test_booking`) should appear, and the webhook log should show the event as processed.
 - If Stripe shows the delivery failing with 400 `INVALID_STRIPE_SIGNATURE`, the secret is missing or wrong.
+
+## Follow-up 10 Dec (Xero scopes)
+
+**Commit:** `bfae269`. Tests: 138 of 138 pass, with no calls to Xero.
+
+- **Cause of `invalid_scope`:** Banyan's Xero app was created after 2 March 2026, so it only accepts Xero's granular scopes. The CRM still asked for `accounting.transactions`.
+- **New default scopes:** `openid profile email accounting.invoices accounting.contacts accounting.settings offline_access`.
+  - The CRM only calls `/Invoices`, `/Invoices/:id/OnlineInvoice`, `/Contacts` and `/Accounts`, so payments scopes aren't needed.
+- **Override:** set `XERO_SCOPES` on Render (space-separated) to replace the list without a code change. Leave it unset to use the default. It's documented in `.env.example`.
+  - Render restarts the service when an env var changes.
+  - Xero asks the user to connect again after the scopes change.
+- **Other places checked:**
+  - The refresh-token request sends no scope, so it's unchanged.
+  - The saved integration config now records the scope Xero actually granted (falling back to the requested list).
+  - Nothing else hard-codes the list.
+- **Tests** (`tests/xero-scopes.test.js`): the authorise URL uses the default scopes, and setting `XERO_SCOPES` changes them.
+- **Next step:** in Settings → Integrations, click Connect Xero again.
