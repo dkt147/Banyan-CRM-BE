@@ -68,6 +68,8 @@ export const env = {
   XERO_CLIENT_ID: process.env.XERO_CLIENT_ID || "",
   XERO_CLIENT_SECRET: process.env.XERO_CLIENT_SECRET || "",
   XERO_TENANT_ID: process.env.XERO_TENANT_ID || "",
+  // Optional, space-separated. Unset: the granular default list in integrationOAuth.controller.js.
+  XERO_SCOPES: process.env.XERO_SCOPES || "",
   XERO_SALES_ACCOUNT_CODE: process.env.XERO_SALES_ACCOUNT_CODE || "",
   XERO_DEFAULT_TAX_TYPE: process.env.XERO_DEFAULT_TAX_TYPE || "",
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || "",

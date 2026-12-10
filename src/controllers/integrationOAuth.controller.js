@@ -12,15 +12,22 @@ const OAUTH_AUDIENCE = "banyan-provider-integration";
 const OAUTH_ISSUER = "banyan-crm";
 // How long a Connect click stays valid (consent with 2-step verification can take a while).
 const OAUTH_STATE_TTL_SECONDS = 20 * 60;
-const XERO_SCOPES = [
+// Xero apps created after 2 March 2026 only accept the granular scopes (accounting.transactions →
+// accounting.invoices). The CRM uses /Invoices, /Invoices/:id/OnlineInvoice, /Contacts and /Accounts.
+// XERO_SCOPES (space-separated) overrides the list, so a rejected scope name can be fixed on Render.
+export const DEFAULT_XERO_SCOPES = [
   "openid",
   "profile",
   "email",
-  "accounting.transactions",
+  "accounting.invoices",
   "accounting.contacts",
   "accounting.settings",
   "offline_access",
 ];
+export function xeroScopes(value = env.XERO_SCOPES) {
+  const list = String(value || "").split(/[\s,]+/).filter(Boolean);
+  return list.length ? list : DEFAULT_XERO_SCOPES;
+}
 const GOOGLE_SCOPES = [
   "openid",
   "email",
@@ -262,7 +269,7 @@ export const startXeroConnect = asyncHandler(async (req, res) => {
     response_type: "code",
     client_id: env.XERO_CLIENT_ID,
     redirect_uri: redirectUri,
-    scope: XERO_SCOPES.join(" "),
+    scope: xeroScopes().join(" "),
     state,
   });
   res.json({
@@ -358,7 +365,7 @@ export const xeroCallback = asyncHandler(async (req, res) => {
       tenantId: tenant.tenantId,
       tenantName: tenant.tenantName || "",
       tenantType: tenant.tenantType || "",
-      scope: XERO_SCOPES.join(" "),
+      scope: tokens.scope || xeroScopes().join(" "),
     },
   });
   return callbackPage(
