@@ -9,6 +9,11 @@
  *     by checkout session id; test-mode deals carry metadata.isTest and are left out of reports;
  *   - a timeline entry (live purchases only).
  * A full refund (charge.refunded) marks the deal lost ("Refunded in Stripe"); a partial one adds a note.
+ *
+ * Follow-up 10 Dec: the WordPress plugin also creates its own Checkout Sessions for day passes (no
+ * payment_link; metadata.kind = "day_pass", metadata.product = the product key). Those are recorded the
+ * same way, with paymentConfirmationSource "wordpress_checkout" and the WP metadata (list price,
+ * referral percent, client reference) kept on the deal.
  */
 import { isReturningCustomer } from "./customerHistory.service.js";
 import { env } from "../config/env.js";
@@ -35,6 +40,33 @@ export function productForLink(paymentLink, map = env.STRIPE_PAYMENT_LINK_PRODUC
   return key && DAY_PASS_PRODUCTS[key] ? { key, ...DAY_PASS_PRODUCTS[key] } : null;
 }
 
+/* metadata.product spellings accepted from the WordPress plugin → CRM product key. */
+const WP_PRODUCT_ALIASES = {
+  half_day_pass: "half_day_pass", half_day: "half_day_pass", half: "half_day_pass", halfday: "half_day_pass",
+  day_pass: "day_pass", day: "day_pass", full_day: "day_pass", full_day_pass: "day_pass", daypass: "day_pass",
+  day_pass_10: "day_pass_10", "10_day": "day_pass_10", "10_day_pass": "day_pass_10", "10_day_package": "day_pass_10", ten_day: "day_pass_10",
+  ten_day_pass: "day_pass_10", ten_day_package: "day_pass_10", day_pass_package: "day_pass_10", package: "day_pass_10",
+};
+export const WP_DAY_PASS_PRODUCT_KEYS = Object.keys(WP_PRODUCT_ALIASES);
+const slug = (v) => String(v || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+const num = (v) => (v != null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined);
+
+/** True for a Checkout Session the WordPress plugin created for a day pass. */
+export const isWpDayPassSession = (session) => !linkId(session) && slug(session?.metadata?.kind) === "day_pass";
+
+/** Product for a WordPress day-pass session (metadata.product, else metadata.product_name), or null. */
+export function productForWpSession(session) {
+  const md = session?.metadata || {};
+  let key = WP_PRODUCT_ALIASES[slug(md.product)];
+  if (!key && md.product_name) {
+    const name = slug(md.product_name);
+    key = WP_PRODUCT_ALIASES[name] || Object.keys(DAY_PASS_PRODUCTS).find((k) => slug(DAY_PASS_PRODUCTS[k].label) === name);
+  }
+  return key ? { key, ...DAY_PASS_PRODUCTS[key] } : null;
+}
+
+const SOURCES = ["stripe_payment_link", "wordpress_checkout"];
+
 function splitName(name, email) {
   const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return { firstName: email ? email.split("@")[0] : "Guest", lastName: "" };
@@ -48,8 +80,8 @@ async function wonStage(workspaceId, pipelineId) {
 
 const money = (amount) => `HK$${Number(amount || 0).toLocaleString("en-HK", { maximumFractionDigits: 2 })}`;
 
-/** Paid Checkout Session from a configured Payment Link → { deal, created }. */
-async function recordPurchase(session, product, paidAt) {
+/** Paid Checkout Session (configured Payment Link, or WordPress day-pass checkout) → { deal, created }. */
+async function recordPurchase(session, product, paidAt, { via = "stripe_payment_link" } = {}) {
   const { workspace, owner } = await getIntakeContext();
   const workspaceId = workspace._id;
   const existing = await Deal.findOne({ workspaceId, "metadata.stripeCheckoutSessionId": session.id });
@@ -61,14 +93,18 @@ async function recordPurchase(session, product, paidAt) {
   if (!stage) throw new Error("The transactional pipeline has no stages.");
 
   const details = session.customer_details || {};
+  const md = session.metadata || {};
   const email = String(details.email || session.customer_email || "").trim().toLowerCase() || undefined;
-  const { firstName, lastName } = splitName(details.name, email);
+  // The names typed on the WordPress form win over the card holder's name.
+  const typed = String(md.first_name || "").trim() ? { firstName: String(md.first_name).trim(), lastName: String(md.last_name || "").trim() } : null;
+  const { firstName, lastName } = typed || splitName(details.name, email);
+  const wp = via === "wordpress_checkout";
   const live = session.livemode === true;
   const { contact } = await findOrCreateContact(
     workspaceId,
     owner._id,
     {
-      firstName, lastName, email, phone: details.phone || undefined,
+      firstName, lastName, email, phone: details.phone || md.phone || undefined,
       // 8 Dec, B: optional, when the checkout passes them as session metadata.
       whatsapp: session.metadata?.whatsapp, preferredChannel: session.metadata?.preferred_channel,
       // 9 Dec, F: referral code, when the checkout passes it as session metadata.
@@ -98,16 +134,26 @@ async function recordPurchase(session, product, paidAt) {
       closedAt: paidAt,
       stageChangedAt: paidAt,
       lastActivityAt: paidAt,
-      description: `${product.label} bought on the website (Stripe Payment Link).`,
+      description: `${product.label} bought on the website (${wp ? "website checkout" : "Stripe Payment Link"}).`,
       metadata: {
         stripeCheckoutSessionId: session.id,
         stripePaymentIntentId: intentId(session),
-        paymentLink: linkId(session),
+        ...(wp
+          ? {
+              source: "wordpress_checkout",
+              clientReferenceId: session.client_reference_id || undefined,
+              wpProduct: md.product || undefined,
+              listAmount: num(md.list_amount),
+              referralCode: md.ref || md.referral_code || undefined,
+              referralDiscountApplied: discountApplied(md.referral_discount_applied),
+              referralPercent: num(md.referral_percent),
+            }
+          : { paymentLink: linkId(session) }),
         productKey: product.key,
         livemode: live,
         ...(live ? {} : { isTest: true }),
         paymentReceivedConfirmed: true,
-        paymentConfirmationSource: "stripe_payment_link",
+        paymentConfirmationSource: via,
         paymentConfirmedAt: paidAt,
         // 8 Dec, G: first purchase or returning customer.
         isReturning: await isReturningCustomer(workspaceId, contact._id, { before: paidAt }),
@@ -136,7 +182,7 @@ async function recordPurchase(session, product, paidAt) {
 async function recordRefund(charge) {
   const pi = intentId(charge);
   if (!pi) return null;
-  const deal = await Deal.findOne({ "metadata.stripePaymentIntentId": pi, "metadata.paymentConfirmationSource": "stripe_payment_link" });
+  const deal = await Deal.findOne({ "metadata.stripePaymentIntentId": pi, "metadata.paymentConfirmationSource": { $in: SOURCES } });
   if (!deal) return null;
   const full = charge.refunded === true || (Number(charge.amount) > 0 && Number(charge.amount_refunded) >= Number(charge.amount));
   const refunded = money(Number(charge.amount_refunded || 0) / 100);
@@ -176,13 +222,19 @@ export async function handleDayPassStripeEvent(event, eventRecord) {
 
   if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
     const link = linkId(object);
-    if (!link) return null;
-    const product = productForLink(link);
+    const wp = !link && isWpDayPassSession(object);
+    if (!link && !wp) return null;
+    const product = wp ? productForWpSession(object) : productForLink(link);
+    if (!product && wp)
+      return done(
+        { ignored: true, reason: "unknown_day_pass_product" },
+        `Day pass product "${object.metadata?.product || object.metadata?.product_name || ""}" isn't known (expected half_day_pass, day_pass or day_pass_10).`,
+      );
     if (!product) return done({ ignored: true, reason: "unknown_payment_link" }, `Payment Link ${link} is not a configured day pass.`);
     if (event.type === "checkout.session.completed" && object.payment_status !== "paid")
       return done({ pending: true, reason: "day_pass_payment_pending" }, "Checkout completed; waiting for the payment to settle.");
     const paidAt = event.created ? new Date(event.created * 1000) : new Date();
-    const { deal, created } = await recordPurchase(object, product, paidAt);
+    const { deal, created } = await recordPurchase(object, product, paidAt, { via: wp ? "wordpress_checkout" : "stripe_payment_link" });
     if (deal?.workspaceId) eventRecord.workspaceId = deal.workspaceId;
     return done({ dayPass: product.key, dealId: String(deal._id), created }, created ? undefined : "Day pass already recorded.");
   }
@@ -194,7 +246,7 @@ export async function handleDayPassStripeEvent(event, eventRecord) {
   }
   if (event.type === "payment_intent.succeeded") {
     // The checkout.session event creates the deal; this one only confirms it if already there.
-    const deal = await Deal.findOne({ "metadata.stripePaymentIntentId": object.id, "metadata.paymentConfirmationSource": "stripe_payment_link" }).select("_id workspaceId");
+    const deal = await Deal.findOne({ "metadata.stripePaymentIntentId": object.id, "metadata.paymentConfirmationSource": { $in: SOURCES } }).select("_id workspaceId");
     if (!deal) return null;
     eventRecord.workspaceId = deal.workspaceId;
     return done({ dayPass: true, dealId: String(deal._id), created: false }, "Day pass already recorded.");

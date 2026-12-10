@@ -236,9 +236,9 @@ export const receiveStripeWebhook = asyncHandler(async (req, res) => {
   }
 
   const signature = req.get("stripe-signature");
-  if (
-    !verifyStripeSignature(req.rawBody, signature, env.STRIPE_WEBHOOK_SECRET)
-  ) {
+  // Follow-up 10 Dec: a comma-separated list, so the live and the test-mode endpoint secrets both verify.
+  const secrets = String(env.STRIPE_WEBHOOK_SECRET).split(",").map((s) => s.trim()).filter(Boolean);
+  if (!secrets.some((secret) => verifyStripeSignature(req.rawBody, signature, secret))) {
     return res.status(400).json({
       success: false,
       code: "INVALID_STRIPE_SIGNATURE",

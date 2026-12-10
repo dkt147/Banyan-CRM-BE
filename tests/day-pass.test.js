@@ -11,7 +11,8 @@ const SECRET = "whsec_test_daypass";
 process.env.JWT_ACCESS_SECRET ||= "dp-test-access";
 process.env.JWT_REFRESH_SECRET ||= "dp-test-refresh";
 process.env.MONGODB_URI ||= process.env.TEST_MONGODB_URI || "mongodb://127.0.0.1:1/unused";
-process.env.STRIPE_WEBHOOK_SECRET = SECRET;
+const TEST_MODE_SECRET = "whsec_test_daypass_testmode";
+process.env.STRIPE_WEBHOOK_SECRET = `${SECRET}, ${TEST_MODE_SECRET}`;
 process.env.STRIPE_PAYMENT_LINK_PRODUCTS = JSON.stringify({ plink_half: "half_day_pass", plink_day: "day_pass", plink_ten: "day_pass_10" });
 process.env.PUBLIC_ENQUIRY_WORKSPACE_ID = "";
 process.env.PUBLIC_ENQUIRY_WORKSPACE_SLUG = "daypass-test";
@@ -71,10 +72,10 @@ after(async () => {
 });
 
 let seq = 0;
-async function stripe(type, object, { id = `evt_${++seq}`, created = Math.floor(Date.now() / 1000) } = {}) {
+async function stripe(type, object, { id = `evt_${++seq}`, created = Math.floor(Date.now() / 1000), secret = SECRET } = {}) {
   const raw = JSON.stringify({ id, type, created, livemode: object.livemode ?? false, data: { object } });
   const t = Math.floor(Date.now() / 1000);
-  const sig = crypto.createHmac("sha256", SECRET).update(`${t}.${raw}`).digest("hex");
+  const sig = crypto.createHmac("sha256", secret).update(`${t}.${raw}`).digest("hex");
   const res = await realFetch(`${base}/webhooks/stripe`, { method: "POST", headers: { "Content-Type": "application/json", "Stripe-Signature": `t=${t},v1=${sig}` }, body: raw });
   return { status: res.status, json: await res.json() };
 }
@@ -153,6 +154,99 @@ test("live 10-Day Package: day_pass_package, timeline entry, counted in reports;
   assert.equal(lost.status, "lost");
   assert.equal(lost.lostReason, "Refunded in Stripe");
   assert.equal((await api(`/reports/periodic?from=${month}&to=${month}`)).json.data.periods[0].dayPasses, 0);
+});
+
+/* Follow-up 10 Dec: Checkout Sessions created by the WordPress plugin (no payment link). */
+const wpSession = (o = {}, md = {}) => ({
+  id: "cs_test_wp1", object: "checkout.session", payment_link: null, payment_status: "paid", livemode: false,
+  amount_total: 25000, currency: "hkd", payment_intent: "pi_wp1", client_reference_id: "DAYPASS-TEST1",
+  customer_details: { email: "wp.tester@example.com", name: "Card Holder" },
+  metadata: { kind: "day_pass", product: "day_pass", product_name: "Day Pass", ref: "", referral_discount_applied: "false", referral_percent: "0", list_amount: "250", first_name: "Wendy", last_name: "Poon", phone: "+852 6111 2222", source: "website", ...md },
+  ...o,
+});
+
+test("WordPress day pass checkout: product keys, unknown product ignored with a reason", { skip }, async () => {
+  const { productForWpSession, isWpDayPassSession } = await import("../src/services/dayPassPurchase.service.js");
+  const key = (md) => productForWpSession({ metadata: { kind: "day_pass", ...md } })?.key ?? null;
+  assert.equal(key({ product: "half_day_pass" }), "half_day_pass");
+  assert.equal(key({ product: "Half Day" }), "half_day_pass");
+  assert.equal(key({ product: "day_pass" }), "day_pass");
+  assert.equal(key({ product: "10-day-package" }), "day_pass_10");
+  assert.equal(key({ product: "day_pass_10" }), "day_pass_10");
+  assert.equal(key({ product: "", product_name: "10-Day Package" }), "day_pass_10");
+  assert.equal(key({ product: "yoga_class" }), null);
+  assert.equal(isWpDayPassSession({ payment_link: "plink_half", metadata: { kind: "day_pass" } }), false, "Payment Links keep their own path");
+  assert.equal(isWpDayPassSession({ metadata: { kind: "room_booking" } }), false);
+
+  const r = await stripe("checkout.session.completed", wpSession({ id: "cs_test_wp_unknown" }, { product: "yoga_class", product_name: "Yoga" }));
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.data.reason, "unknown_day_pass_product");
+  const ev = await M.WebhookEvent.findOne({ "payload.data.object.id": "cs_test_wp_unknown" });
+  assert.equal(ev.status, "ignored");
+  assert.match(ev.error, /yoga_class.*isn't known/);
+  // Not a day pass at all (no kind): left to the caller, nothing recorded.
+  await stripe("checkout.session.completed", wpSession({ id: "cs_test_wp_other", metadata: { kind: "room_booking" } }));
+  assert.equal(await M.Deal.countDocuments({ "metadata.stripeCheckoutSessionId": { $in: ["cs_test_wp_unknown", "cs_test_wp_other"] } }), 0);
+});
+
+test("Stripe webhook: either configured secret verifies; any other is rejected", { skip }, async () => {
+  const ok = await stripe("payment_intent.succeeded", { id: "pi_none", object: "payment_intent", livemode: false }, { secret: TEST_MODE_SECRET });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  const bad = await stripe("payment_intent.succeeded", { id: "pi_none", object: "payment_intent", livemode: false }, { secret: "whsec_wrong" });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.code, "INVALID_STRIPE_SIGNATURE");
+});
+
+test("WordPress day pass checkout without discount: one test deal, typed names and phone, replay-safe, refund", { skip }, async () => {
+  const r = await stripe("checkout.session.completed", wpSession(), { id: "evt_wp1" });
+  assert.equal(r.json.data.created, true, JSON.stringify(r.json));
+  assert.equal(r.json.data.dayPass, "day_pass");
+  const deal = await M.Deal.findOne({ "metadata.stripeCheckoutSessionId": "cs_test_wp1" });
+  assert.equal(deal.title, "Day Pass – Wendy Poon");
+  assert.equal(deal.productType, "day_pass");
+  assert.equal(deal.status, "won");
+  assert.equal(deal.value, 250);
+  assert.equal(deal.metadata.isTest, true);
+  assert.equal(deal.metadata.paymentConfirmationSource, "wordpress_checkout");
+  assert.equal(deal.metadata.clientReferenceId, "DAYPASS-TEST1");
+  assert.equal(deal.metadata.listAmount, 250);
+  assert.equal(deal.metadata.referralDiscountApplied, false);
+  assert.equal(deal.metadata.paymentLink, undefined);
+  const contact = await M.Contact.findById(deal.contactId);
+  assert.deepEqual([contact.firstName, contact.lastName, contact.email], ["Wendy", "Poon", "wp.tester@example.com"]);
+  assert.ok(contact.phone, "phone from metadata");
+  assert.ok(contact.tags.includes("test_booking"));
+  assert.equal(contact.referralDiscountUsedAt ?? null, null);
+
+  assert.equal((await stripe("checkout.session.completed", wpSession(), { id: "evt_wp1" })).json.data.duplicate, true);
+  assert.equal((await stripe("checkout.session.completed", wpSession())).json.data.created, false, "new event id, same session");
+  assert.equal((await stripe("payment_intent.succeeded", { id: "pi_wp1", object: "payment_intent", livemode: false })).json.data.created, false);
+  assert.equal(await M.Deal.countDocuments({ "metadata.stripeCheckoutSessionId": "cs_test_wp1" }), 1);
+
+  const refund = await stripe("charge.refunded", { id: "ch_wp1", object: "charge", payment_intent: "pi_wp1", amount: 25000, amount_refunded: 25000, refunded: true, livemode: false });
+  assert.equal(refund.json.data.full, true);
+  assert.equal((await M.Deal.findById(deal._id)).status, "lost");
+});
+
+test("WordPress day pass checkout with referral discount: discounted amount, list price kept, referral attributed, discount used", { skip }, async () => {
+  const referrer = await M.Contact.create({ workspaceId: ids.wsId, firstName: "Amy", lastName: "Member", email: "amy.member@example.com", referralCode: "AMYRF27", ownerId: (await M.User.findOne({ role: "admin" }))._id });
+  const s = wpSession(
+    { id: "cs_test_wp2", amount_total: 13500, payment_intent: "pi_wp2", client_reference_id: "DAYPASS-TEST2", customer_details: { email: "new.friend@example.com", name: "" } },
+    { product: "half_day_pass", product_name: "Half Day Pass", ref: "AMYRF27", referral_discount_applied: "true", referral_percent: "10", list_amount: "150", first_name: "Nina", last_name: "Friend" },
+  );
+  const r = await stripe("checkout.session.completed", s);
+  assert.equal(r.json.data.created, true, JSON.stringify(r.json));
+  const deal = await M.Deal.findOne({ "metadata.stripeCheckoutSessionId": "cs_test_wp2" });
+  assert.equal(deal.value, 135, "amount_total, after the discount");
+  assert.equal(deal.metadata.listAmount, 150);
+  assert.equal(deal.metadata.referralPercent, 10);
+  assert.equal(deal.metadata.referralDiscountApplied, true);
+  assert.equal(deal.metadata.referralCode, "AMYRF27");
+  const contact = await M.Contact.findById(deal.contactId);
+  assert.equal(String(contact.referredBy), String(referrer._id));
+  assert.ok(contact.referralDiscountUsedAt, "discount marked used");
+  assert.equal((await stripe("checkout.session.completed", s)).json.data.created, false);
+  assert.equal(await M.Deal.countDocuments({ "metadata.stripeCheckoutSessionId": "cs_test_wp2" }), 1);
 });
 
 test("room booking cancel: refund needs admin; clear 501 until WordPress has the endpoint", { skip }, async () => {
