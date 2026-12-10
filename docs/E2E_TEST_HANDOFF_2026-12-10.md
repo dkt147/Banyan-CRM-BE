@@ -7,7 +7,6 @@
 **When to run:**
 - **After** the backend reply `docs/CRM_BACKEND_REPLY_2026-12-09.md` exists (it does now).
 - **Read-only users:** VO applications show "only staff who can edit records can see them". That is expected; test as admin.
-- §5 and §6.3 also need `docs/WP_REPLY_2026-12-09.md`.
 
 If a screen says "needs the latest server update (round 9 Dec)", mark the check **Blocked (server)** and carry on.
 
@@ -23,7 +22,7 @@ If a screen says "needs the latest server update (round 9 Dec)", mark the check 
   - Don't send any suggested message; close them with Cancel. Ignore only TEST ones.
   - No WhatsApp.
 - **Imports:** only the TEST file below. Never import any other file.
-- **Website forms:** only on the WP **draft** pages, and only if the box is ticked. Use TEST names and your own `+alias` emails, and **sample files only** (a blank PDF or a picture of a cat): never a real ID.
+- **Website forms:** don't submit any. The WP test already created the TEST records used in §5 and §6.
 - **Never the Library.** No room bookings in this test.
 - **Clean-up:**
   - every TEST membership you create → **cancelled**;
@@ -89,28 +88,32 @@ Replace `YOURNAME+…@YOURDOMAIN` with your own aliases (the last row must be th
 | 4.4 | Upcoming → **Done** → "How did it go?" = "TEST outcome". Save. | It moves to Past as Done, with the outcome shown. A tour follow-up suggestion appears; **Ignore** it. |
 | 4.5 | Edit it → Status **Cancelled**. | It shows Cancelled. |
 
-## 5. Website forms (only if the box is ticked and the WP reply exists)
+## 5. Website requests in the CRM (records already created by the WP test)
 
-- [ ] **Owner authorises one TEST tour request and one TEST VO application on the WP draft pages.**
+The WP agent already sent one TEST tour request and one TEST VO application from the draft pages (see `docs/WP_REPLY_2026-12-09.md`). **Don't submit the website forms again**; use these records:
+- the tour request from **TEST QA tour**: Wed 30 Dec, afternoon;
+- the VO application from **TEST QA vo** / **TEST QA VO Co**, with 3 sample documents.
 
 | # | Steps | Expected |
 |---|---|---|
-| 5.1 | On the WP **draft** "Book a tour" page: TEST QA tourtest, your `+tour` alias, Private office, team 3, a weekday next week, morning, "TEST". | The on-page thank-you. **No email** arrives. CRM Tours → **Requests** lists it (From: Website, Team of 3). |
-| 5.2 | **Confirm** it with a time (10:00 that day). | It moves to Upcoming. A "Tour confirmation" suggestion exists; **Ignore** it. Then **Cancel tour**. |
-| 5.3 | On the WP **draft** "Virtual Office sign-up" page: TEST QA votest, your `+vo` alias, company "TEST QA VO Co", the TEST VO plan, and sample files (a blank PDF and a JPG). | The thank-you. No email. |
-| 5.4 | CRM More → **VO applications**. | The application is listed (New), with its document count. **Open**: the details, Documents named by type, the privacy note. Opening it changes the status to In review. |
-| 5.5 | Click a document. | It opens in a new tab from a short-lived link. Write down whether it shows. |
-| 5.6 | **Ask for documents** → keep the text → **Add to Suggested messages**. | "Marked as waiting for documents…". A "documents needed" suggestion exists; **Ignore** it. |
-| 5.7 | Open it again → **Approve** → plan `TEST QA Virtual Office plan`, today → **Approve and create membership**. | "Approved. The membership was created…". The contact and the company "TEST QA VO Co" exist, with an active TEST VO membership. A "Virtual Office welcome" suggestion exists; **Ignore** it. Opening the application again shows Approved, with no action buttons. |
+| 5.1 | Tours → **Requests**. | TEST QA tour is listed: "Wed 30 Dec, afternoon" (asked for), Private office, From: Website, Team of 3. The notes include "Also interested in: Virtual Office". |
+| 5.2 | **Confirm** it → 30 Dec 2026, **15:00**, 30 minutes → **Confirm tour**. | It moves to **Upcoming** as Confirmed. A "Tour confirmation" suggestion exists for TEST QA tour: open it, check the date and time, **Cancel**, then **Ignore** it. Then **Cancel tour** on the tour. |
+| 5.3 | More → **VO applications**. | TEST QA vo is listed (New or In review), company TEST QA VO Co, plan "Virtual Office – Address", 3 documents. |
+| 5.4 | **Open** it. | The details: BR TEST-12345678, 2 directors, mail "Forward" plus the address. Documents: "ID / passport", "Proof of address", "Business registration (BR)", plus the privacy note. The status is now In review. |
+| 5.5 | Click each document. | It opens in a new tab from a short-lived link (sample files). If the link fails or opens as http, write down the exact address shown (without any `sig=` value). |
+| 5.6 | **Ask for documents** → keep the text → **Add to Suggested messages**. | "Marked as waiting for documents…". A "documents needed" suggestion exists for TEST QA vo; **Ignore** it. |
+| 5.7 | Open it again → **Approve** → plan `TEST QA Virtual Office plan` (set it Active first), today → **Approve and create membership**. | "Approved. The membership was created…". TEST QA VO Co has an active TEST VO membership. A "Virtual Office welcome" suggestion exists; **Ignore** it. Opening the application again shows Approved, with no action buttons. |
 | 5.8 | Clean-up: cancel that TEST VO membership. | |
 
 ## 6. Referrals
 
+The WP test created the code **CEFVQGZ** for `TEST QA freelancer`, and attributed two TEST contacts to it.
+
 | # | Steps | Expected |
 |---|---|---|
-| 6.1 | Open `TEST QA freelancer`. | A "Referrals" card under Day passes, with **Create referral link**. |
-| 6.2 | Create it, then **Copy link**. | A link like `https://banyanworkspace.com/?ref=ABCDEFG`, and "Link copied." After a reload, it's the same code. "Nobody has used this link yet." |
-| 6.3 | (Only with the §5 box and the WP reply) Open that link in a private window, then submit the **draft** Book a tour page as `TEST QA referred` with a new `+ref` alias. | The new contact's Referrals card says "Referred by TEST QA freelancer". TEST QA freelancer's card lists it ("no purchase yet"). Cancel that tour. |
+| 6.1 | Open `TEST QA freelancer`. | A "Referrals" card under Day passes, showing the link `https://banyanworkspace.com/?ref=CEFVQGZ` and **Copy link**. |
+| 6.2 | **Copy link.** | "Link copied." The card lists the referred TEST contacts: TEST QA vo, and `…+room1210…` (each "joined …", "no purchase yet"). |
+| 6.3 | Open **TEST QA vo**. | Its Referrals card says "Referred by TEST QA freelancer" and offers **Create referral link**. Don't create one. |
 
 ## 7. Earlier fix to re-check
 
@@ -122,7 +125,7 @@ Replace `YOURNAME+…@YOURDOMAIN` with your own aliases (the last row must be th
 
 - [ ] **Memberships:** the TEST memberships from §3, §5 and §7 are **cancelled**, and both TEST plans are **Inactive**.
 - [ ] **TEST suggestions:** all **Ignored**.
-- [ ] **TEST tours:** all **Cancelled** or Done; the §5 TEST application is Approved with a cancelled membership, or Rejected.
+- [ ] **TEST tours:** all **Cancelled** or Done; the TEST QA vo application is Approved with a cancelled membership.
 - [ ] **No Xero sync and no Connect** was done, and settings are unchanged (except §1.3 if ticked).
 - [ ] **No real record changed,** and nothing was sent to anyone.
 
