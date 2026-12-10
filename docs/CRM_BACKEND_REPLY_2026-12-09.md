@@ -350,3 +350,45 @@ The referral fields are kept out of the booking's stored WordPress copy, so exis
 - **Referral check:** `GET /api/v1/webhooks/banyan-referral-check?code=&email=`. Sign the query string after `?`.
 - **Referral code on bookings:** send it as top-level `ref` on booking payloads, with `referral_discount_applied: true` on a paid booking that used it.
 - **Day passes:** put `ref` and `referral_discount_applied` in the Stripe Checkout Session metadata.
+
+## Follow-up 10 Dec: day passes sold by the WordPress checkout
+
+**Commit:** `39ede37`. Tests: 136 of 136 pass. All of them use fake signed Stripe events; no Stripe calls and no charges.
+
+**What changed** (`src/services/dayPassPurchase.service.js`):
+- A paid Checkout Session with **no `payment_link`** and `metadata.kind = "day_pass"` is now recorded the same way as a Payment Link purchase:
+  - the contact comes from `customer_details` (email, phone). `metadata.first_name` and `last_name` win over the card holder's name. `metadata.phone` is used when Stripe has no phone.
+  - one won deal per session id (replays and duplicate events don't add a second one);
+  - `isTest` and the `test_booking` tag in test mode;
+  - referral attribution from `metadata.ref` (new contacts only, as before);
+  - `referralDiscountUsedAt` when `referral_discount_applied` is `"true"`.
+- **Amount:** the deal value is `amount_total`, which is the discounted amount.
+- **Deal metadata** also keeps:
+  - `paymentConfirmationSource: "wordpress_checkout"`;
+  - `listAmount`, from `list_amount`;
+  - `referralPercent`, `referralDiscountApplied` and `referralCode`;
+  - `clientReferenceId` (`DAYPASS-…`) and `wpProduct`.
+- **Refunds** (`charge.refunded`) and `payment_intent.succeeded` find these deals as they do Payment Link deals.
+- **Payment Link handling is unchanged.** A session that has a `payment_link` never takes the new path.
+
+**Product keys accepted in `metadata.product`.** Matching ignores case; spaces and hyphens count as `_`.
+
+| CRM product | Accepted values |
+|---|---|
+| `half_day_pass` (Half Day Pass) | `half_day_pass`, `half_day`, `half`, `halfday` |
+| `day_pass` (Day Pass) | `day_pass`, `day`, `full_day`, `full_day_pass`, `daypass` |
+| `day_pass_10` (10-Day Package) | `day_pass_10`, `10_day`, `10_day_pass`, `10_day_package`, `ten_day`, `ten_day_pass`, `ten_day_package`, `day_pass_package`, `package` |
+
+- If `product` doesn't match, the CRM tries `product_name` against the labels ("Half Day Pass", "Day Pass", "10-Day Package").
+- If neither matches, the event is marked ignored with reason `unknown_day_pass_product`, and the webhook log reads: Day pass product "…" isn't known (expected half_day_pass, day_pass or day_pass_10).
+- **WP:** please send one of the three CRM keys exactly (`half_day_pass`, `day_pass`, `day_pass_10`).
+
+**Test-mode webhook endpoint.** The CRM has one Stripe endpoint, `POST <API base>/api/v1/webhooks/stripe`, verified with `STRIPE_WEBHOOK_SECRET`.
+- Stripe gives a test-mode endpoint its own signing secret. So `STRIPE_WEBHOOK_SECRET` now takes a comma-separated list: the live secret, then the test-mode one.
+- I can't confirm from here that a test-mode endpoint is registered in Stripe. The database in my local env has no Stripe events, and I have no Stripe dashboard access.
+- **The owner needs to:**
+  1. In Stripe (test mode) → Developers → Webhooks, add the same URL, or check that it's already there.
+  2. Subscribe it to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded` and `payment_intent.succeeded`.
+  3. On Render, add its signing secret to `STRIPE_WEBHOOK_SECRET` after a comma, then redeploy.
+- **Check it worked:** make a test purchase on the draft page with Stripe's test card. A `[TEST]`-tagged day pass deal should appear, and the webhook log should show the event as processed.
+- If Stripe shows the delivery failing with 400 `INVALID_STRIPE_SIGNATURE`, the secret is missing or wrong.
