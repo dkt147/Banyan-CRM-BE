@@ -390,5 +390,5 @@ The referral fields are kept out of the booking's stored WordPress copy, so exis
   1. In Stripe (test mode) → Developers → Webhooks, add the same URL, or check that it's already there.
   2. Subscribe it to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded` and `payment_intent.succeeded`.
   3. On Render, add its signing secret to `STRIPE_WEBHOOK_SECRET` after a comma, then redeploy.
-- **Check it worked:** make a test purchase on the draft page with Stripe's test card. A `[TEST]`-tagged day pass deal should appear, and the webhook log should show the event as processed.
+- **Check it worked:** make a test purchase on the draft page with Stripe's test card. A test day pass deal (`isTest`, contact tagged `test_booking`) should appear, and the webhook log should show the event as processed.
 - If Stripe shows the delivery failing with 400 `INVALID_STRIPE_SIGNATURE`, the secret is missing or wrong.
