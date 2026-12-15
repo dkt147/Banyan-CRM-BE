@@ -350,7 +350,7 @@ test("E Xero pull: upsert, status map, links by email / company name / #deal, ne
   xero.contacts.set("xc-other", { ContactID: "xc-other", Name: "other co" });
   xero.contacts.set("xc-nobody", { ContactID: "xc-nobody", Name: "Nobody Ltd", EmailAddress: "x@nowhere.test" });
   xero.invoices = [
-    { InvoiceID: "inv-a", InvoiceNumber: "INV-100", Type: "ACCREC", Status: "AUTHORISED", Contact: { ContactID: "xc-ken", Name: "Ken Wong" }, Total: 1800, SubTotal: 1800, TotalTax: 0, CurrencyCode: "HKD", DueDateString: "2026-12-15T00:00:00", LineItems: [{ Description: "Private office December" }], Reference: "" },
+    { InvoiceID: "inv-a", InvoiceNumber: "INV-100", Type: "ACCREC", Status: "AUTHORISED", Contact: { ContactID: "xc-ken", Name: "Ken Wong" }, Total: 1800, SubTotal: 1800, TotalTax: 0, CurrencyCode: "HKD", DueDateString: "2099-12-15T00:00:00", LineItems: [{ Description: "Private office December" }], Reference: "" },
     { InvoiceID: "inv-b", InvoiceNumber: "INV-101", Type: "ACCREC", Status: "PAID", Contact: { ContactID: "xc-other", Name: "other co" }, Total: 500, FullyPaidOnDate: "/Date(1767225600000+0000)/", LineItems: [{ Description: "Day passes" }] },
     { InvoiceID: "inv-c", InvoiceNumber: "INV-102", Type: "ACCREC", Status: "DRAFT", Contact: { ContactID: "xc-nobody", Name: "Nobody Ltd" }, Total: 50, Reference: `Office #${deal.dealNumber}` },
     { InvoiceID: "inv-d", InvoiceNumber: "INV-103", Type: "ACCREC", Status: "VOIDED", Contact: { ContactID: "xc-nobody", Name: "Nobody Ltd" }, Total: 10 },

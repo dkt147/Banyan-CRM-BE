@@ -22,6 +22,16 @@ import { syncAllowanceForMembership } from "./membershipAllowance.service.js";
 
 export const IMPORT_LIMIT = 1000;
 const OFFICE_HOURS_PER_DESK = 2; // 2 Dec decision: private offices get 2 meeting room hours per desk
+const MAX_IMPORT_HOURS = 1000;
+const HOURS_ERROR = "Meeting room hours must be a number from 0 to 1000 (whole or .5).";
+
+/** 16 Dec: optional meetingRoomHours per row. null when not given (keep the plan rule); throws when invalid. */
+export function rowMeetingRoomHours(value) {
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) return null;
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value.trim()) : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > MAX_IMPORT_HOURS || !Number.isInteger(n * 2)) throw new AppError(HOURS_ERROR, 422);
+  return n;
+}
 const clean = (v) => (v === undefined || v === null ? "" : String(v).trim());
 const key = (v) => clean(v).toLowerCase().replace(/\s+/g, " ");
 const name = (c) => [c?.firstName, c?.lastName].filter(Boolean).join(" ").trim();
@@ -130,6 +140,7 @@ export async function importMembers(workspaceId, user, body = {}) {
       if (!Number.isInteger(seats) || seats < 1 || seats > 500) throw new AppError("Seats must be a whole number from 1 to 500.", 422);
       const price = r.price === undefined || r.price === null || r.price === "" ? null : Number(r.price);
       if (price !== null && (!Number.isFinite(price) || price < 0)) throw new AppError("Price must be 0 or more.", 422);
+      const hoursGiven = rowMeetingRoomHours(r.meetingRoomHours);
 
       /* 1. contact */
       let contact = await findContact(email, phone);
@@ -214,7 +225,8 @@ export async function importMembers(workspaceId, user, body = {}) {
           alreadyHas = true;
           messages.push("Already has this membership");
         } else {
-          const hours = plan.type === "private_office" ? seats * OFFICE_HOURS_PER_DESK : Number(plan.meetingRoomHours) || 0;
+          // 16 Dec: hours given in the row replace the rule (private office: 2 per desk; others: the plan's).
+          const hours = hoursGiven ?? (plan.type === "private_office" ? seats * OFFICE_HOURS_PER_DESK : Number(plan.meetingRoomHours) || 0);
           const doc = {
             workspaceId, contactId: contact._id, companyId: company ? company._id : null, planId: plan._id,
             startAt: startAt || undefined, endAt: endAt || undefined,

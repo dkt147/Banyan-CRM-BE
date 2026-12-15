@@ -264,7 +264,7 @@ test("A Xero: settings, account check, revenue type on invoices, code per sale t
 
 test("B copy of customer emails: settings, CC/BCC on automatic emails, manual only when asked, never staff", { skip }, async () => {
   const g = await api("/workspace/email-copy", { as: "ro" });
-  assert.deepEqual(g.json.data, { enabled: false, address: null, mode: "cc", includeManual: false });
+  assert.deepEqual(g.json.data, { enabled: false, addresses: [], address: null, mode: "cc", includeManual: false });
   assert.equal((await api("/workspace/email-copy", { method: "PATCH", as: "op", body: { enabled: true } })).status, 403);
   for (const body of [{ enabled: true }, { enabled: true, address: "not-an-email" }, { mode: "to" }, { enabled: "yes" }]) {
     const r = await api("/workspace/email-copy", { method: "PATCH", body });

@@ -88,38 +88,46 @@ export async function recordOutboundEmail(workspaceId, { sent, contact, to, subj
 // automatic: false for emails staff chose to send (suggested messages, 8 Dec).
 export async function sendCustomerEmail(workspaceId, { contact, to, subject, text, html, label, trigger, automatic = true, senderName }) {
   const copy = await emailCopyFor(workspaceId, { to, automatic });
-  const sent = await sendWorkspaceEmail(workspaceId, { to, subject, text, html, label, ...(copy ? { [copy.mode]: copy.address } : {}) });
+  const sent = await sendWorkspaceEmail(workspaceId, { to, subject, text, html, label, ...(copy ? { [copy.mode]: copy.addresses.join(", ") } : {}) });
   if (sent)
     sent.message = await recordOutboundEmail(workspaceId, {
       sent, contact, to, subject, text, html, trigger, automatic, ...(senderName ? { senderName } : {}),
-      copiedTo: copy?.address || null, copyMode: copy?.mode || null,
+      // copiedTo: a comma-separated list since 16 Dec (one address before).
+      copiedTo: copy ? copy.addresses.join(", ") : null, copyMode: copy?.mode || null,
     });
   return sent;
 }
 
-/* ---------- Copy of customer emails (9 Dec, B) ---------- */
-export const EMAIL_COPY_DEFAULTS = { enabled: false, address: null, mode: "cc", includeManual: false };
+/* ---------- Copy of customer emails (9 Dec, B; up to 3 addresses since 16 Dec) ---------- */
+export const MAX_COPY_ADDRESSES = 3;
+export const EMAIL_COPY_DEFAULTS = { enabled: false, addresses: [], address: null, mode: "cc", includeManual: false };
 const EMAIL = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/;
+const normEmail = (v) => String(v ?? "").trim().toLowerCase();
+const uniq = (list) => [...new Set(list)];
 
+/** Stored settings -> API shape. The old single `address` is read as a one-item list. */
 export function emailCopySettings(settings) {
   const s = settings?.emailCopy || {};
+  const stored = Array.isArray(s.addresses) ? s.addresses : s.address ? [s.address] : [];
+  const addresses = uniq(stored.map(normEmail).filter(Boolean)).slice(0, MAX_COPY_ADDRESSES);
   return {
     enabled: s.enabled === true,
-    address: s.address || null,
+    addresses,
+    address: addresses[0] || null, // kept for older clients
     mode: s.mode === "bcc" ? "bcc" : "cc",
     includeManual: s.includeManual === true,
   };
 }
 
-/** { address, mode } when this customer email gets a copy, else null. */
+/** { addresses, mode } when this customer email gets a copy, else null. Recipients are never copied. */
 export async function emailCopyFor(workspaceId, { to, automatic = true }) {
   const ws = await Workspace.findById(workspaceId).select("settings.emailCopy").lean();
   const s = emailCopySettings(ws?.settings);
-  if (!s.enabled || !s.address) return null;
+  if (!s.enabled || !s.addresses.length) return null;
   if (!automatic && !s.includeManual) return null;
-  const recipients = String(to || "").toLowerCase().split(/[,;]/).map((x) => x.trim());
-  if (recipients.includes(s.address.toLowerCase())) return null;
-  return { address: s.address, mode: s.mode };
+  const recipients = new Set(String(to || "").toLowerCase().split(/[,;]/).map((x) => x.replace(/^.*<([^>]+)>.*$/, "$1").trim()));
+  const addresses = s.addresses.filter((a) => !recipients.has(a));
+  return addresses.length ? { addresses, mode: s.mode } : null;
 }
 
 /** PATCH /workspace/email-copy -> { before, after }; 400 INVALID_SETTINGS. */
@@ -127,7 +135,7 @@ export async function updateEmailCopySettings(workspaceId, body = {}) {
   const ws = await Workspace.findById(workspaceId).select("settings");
   if (!ws) throw new AppError("Workspace not found.", 404, "NOT_FOUND");
   const before = emailCopySettings(ws.settings);
-  const next = { ...before };
+  const next = { ...before, addresses: [...before.addresses] };
   const bad = (message) => new AppError(message, 400, "INVALID_SETTINGS");
   if ("enabled" in body) {
     if (typeof body.enabled !== "boolean") throw bad("enabled must be true or false.");
@@ -141,13 +149,27 @@ export async function updateEmailCopySettings(workspaceId, body = {}) {
     if (!["cc", "bcc"].includes(body.mode)) throw bad('How must be "cc" or "bcc".');
     next.mode = body.mode;
   }
-  if ("address" in body) {
-    const a = body.address === null ? "" : String(body.address).trim().toLowerCase();
-    if (a && (a.length > 254 || !EMAIL.test(a))) throw bad("The copy address isn't a valid email address.");
-    next.address = a || null;
+  let list = null;
+  if ("addresses" in body) {
+    if (body.addresses === null) list = [];
+    else if (!Array.isArray(body.addresses)) throw bad("addresses must be a list of email addresses.");
+    else list = body.addresses;
+  } else if ("address" in body) {
+    // Older clients: one address, or null/"" to clear.
+    list = body.address === null || normEmail(body.address) === "" ? [] : [body.address];
   }
-  if (next.enabled && !next.address) throw bad("Enter the email address that gets the copy.");
-  ws.settings = { ...(ws.settings || {}), emailCopy: next };
+  if (list) {
+    if (list.some((a) => typeof a !== "string")) throw bad("addresses must be a list of email addresses.");
+    const cleaned = uniq(list.map(normEmail).filter(Boolean));
+    if (cleaned.length > MAX_COPY_ADDRESSES) throw bad(`Up to ${MAX_COPY_ADDRESSES} copy addresses.`);
+    const invalid = cleaned.find((a) => a.length > 254 || !EMAIL.test(a));
+    if (invalid) throw bad(`${invalid} isn't a valid email address.`);
+    next.addresses = cleaned;
+  }
+  next.address = next.addresses[0] || null;
+  if (next.enabled && !next.addresses.length) throw bad("Enter at least one email address that gets the copy.");
+  const stored = { enabled: next.enabled, addresses: next.addresses, mode: next.mode, includeManual: next.includeManual };
+  ws.settings = { ...(ws.settings || {}), emailCopy: stored };
   ws.markModified("settings");
   await ws.save();
   return { before, after: next };
