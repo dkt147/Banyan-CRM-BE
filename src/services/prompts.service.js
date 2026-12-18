@@ -17,6 +17,7 @@ import { Activity } from "../models/Activity.js";
 import { Booking } from "../models/Booking.js";
 import { CalendarEvent } from "../models/CalendarEvent.js";
 import { Contact } from "../models/Contact.js";
+import { Deal } from "../models/Deal.js";
 import { Conversation } from "../models/Conversation.js";
 import { DayPassEntry } from "../models/DayPassEntry.js";
 import { Membership } from "../models/Membership.js";
@@ -160,6 +161,29 @@ export const PROMPT_RULES = {
     label: "Virtual Office: documents needed", description: "Created when staff ask a Virtual Office applicant for more information.", category: "virtual_office", auto: false, settings: {},
     builtin: { subject: "Your Virtual Office application", body: "Hi {{firstName}},\n\nThank you for your Virtual Office application. To finish it we still need a few more details." },
   },
+  // 16 Dec (b): staff-written message, desk payment receipt, feedback after a first day pass visit.
+  general_message: {
+    label: "Write your own message", description: "Manual only (deal and contact pages: Send a message).", category: "general_message", auto: false, settings: {},
+    builtin: { subject: "", body: "Hi {{firstName}},\n\n\n\nBest regards,\n{{senderName}}\nBanyan Workspace", noSign: true, whatsapp: "Hi {{firstName}}, " },
+  },
+  payment_receipt: {
+    label: "Payment receipt", description: "Manual only, offered after Record payment on a deal.", category: "payment_receipt", auto: false, settings: {},
+    builtin: {
+      subject: "Your receipt from Banyan Workspace",
+      body: "Hi {{firstName}},\n\nThank you for your payment. Here are the details for your records:\n\n{{description}}: HK${{amount}} paid by {{method}} on {{paidAt}}{{invoiceLine}}",
+      whatsapp: "Hi {{firstName}}, thank you for your payment. {{description}}: HK${{amount}} paid by {{method}} on {{paidAt}}{{invoiceShort}}. The Banyan team",
+    },
+  },
+  daypass_feedback: {
+    label: "How was your visit?",
+    description: "The day after a contact's first ever day pass visit (a half day, a full day, or the first use of a package). Once per contact.",
+    category: "daypass_feedback", auto: true, settings: {},
+    builtin: {
+      subject: "How was your day at Banyan?",
+      body: "Hi {{firstName}},\n\nThank you for spending the day with us at Banyan Workspace. How did it go? We'd love to hear if there's anything we could do better.\n\nIf you'd like to come back regularly, our 10-day package works out cheaper per day. Just reply and we'll set it up for you.",
+      whatsapp: "Hi {{firstName}}, thanks for visiting Banyan Workspace! How was your day? Let us know if there's anything we could do better. If you'd like to come back, our 10-day package works out cheaper per day.",
+    },
+  },
   promotion: {
     label: "Promotion", description: "Created in bulk (POST /prompts/bulk).", category: "promotion", auto: false, settings: {},
     builtin: { subject: "News from Banyan Workspace", body: "Hi {{firstName}},\n\nWe have an offer we think you'll like. Reply to this message to find out more." },
@@ -213,14 +237,15 @@ export async function buildDraft(workspaceId, kind, contact, extras = {}, config
   const cfg = config || ruleConfig(await workspaceSettings(workspaceId), kind);
   const template = await chooseTemplate(workspaceId, kind, cfg, templateId);
   const values = { ...templateValues({ contact }), firstName: contact?.firstName || "there", ...Object.fromEntries(Object.entries(extras).map(([k, v]) => [k, String(v ?? "")])) };
-  const source = template || { subject: PROMPT_RULES[kind].builtin.subject, body: PROMPT_RULES[kind].builtin.body + SIGN };
+  const builtin = PROMPT_RULES[kind].builtin;
+  const source = template || { subject: builtin.subject, body: builtin.body + (builtin.noSign ? "" : SIGN) };
   const isHtml = looksLikeHtml(source.body);
   const subject = renderString(source.subject, values).replace(/[\r\n]+/g, " ").slice(0, 998);
   const body = renderString(source.body, values, { html: isHtml }).slice(0, 20000);
   const waName = whatsappTemplateName || cfg.whatsappTemplateName;
   const whatsapp = waName
     ? { templateName: waName, language: "en", params: [values.firstName], text: null }
-    : { templateName: null, language: null, params: undefined, text: (isHtml ? htmlToText(body) : body).slice(0, 4096) };
+    : { templateName: null, language: null, params: undefined, text: (!template && builtin.whatsapp ? renderString(builtin.whatsapp, values) : isHtml ? htmlToText(body) : body).slice(0, 4096) };
   return { subject, body, whatsapp };
 }
 
@@ -379,6 +404,42 @@ const EVALUATORS = {
           dedupeKey: `desk_upgrade:${m._id}`, extras: { planName }, data: { planName, startedAt: hkYmd(m.startAt) },
         };
       });
+  },
+
+  // 16 Dec (b): the day after a contact's first ever day pass visit; once per contact (dedupe by contact).
+  // A visit: a package day used (redeem), a single or half day pass bought (entry of 1 day or less), or a
+  // won day pass / half day pass deal. Up to 7 days late if the job missed days.
+  async daypass_feedback(ws, { today }) {
+    const fromYmd = addDays(today, -7);
+    const toYmd = addDays(today, -1);
+    const from = new Date(toUtcDay(fromYmd).getTime() - 8 * 3600000);
+    const to = new Date(toUtcDay(today).getTime() - 8 * 3600000);
+    const visitDeal = { workspaceId: ws, status: "won", productType: { $in: ["day_pass", "half_day_pass"] }, "metadata.isTest": { $ne: true } };
+    const [redeems, buys, deals] = await Promise.all([
+      DayPassEntry.find({ workspaceId: ws, type: "redeem", $or: [{ date: { $gte: fromYmd, $lte: toYmd } }, { date: null, at: { $gte: from, $lt: to } }] }).select("contactId").lean(),
+      DayPassEntry.find({ workspaceId: ws, type: "purchase", days: { $lte: 1 }, at: { $gte: from, $lt: to } }).select("contactId").lean(),
+      Deal.find({ ...visitDeal, contactId: { $ne: null }, closedAt: { $gte: from, $lt: to } }).select("contactId").lean(),
+    ]);
+    const ids = [...new Set([...redeems, ...buys, ...deals].map((r) => String(r.contactId)))];
+    if (!ids.length) return [];
+    const done = new Set((await Prompt.find({ workspaceId: ws, kind: "daypass_feedback", contactId: { $in: ids.map(oid) } }).select("contactId").lean()).map((p) => String(p.contactId)));
+    const out = [];
+    for (const id of ids.filter((x) => !done.has(x))) {
+      const contactId = oid(id);
+      const [r, b, d] = await Promise.all([
+        DayPassEntry.find({ workspaceId: ws, contactId, type: "redeem" }).select("date at").lean(),
+        DayPassEntry.find({ workspaceId: ws, contactId, type: "purchase", days: { $lte: 1 } }).select("at").lean(),
+        Deal.find({ ...visitDeal, contactId, closedAt: { $ne: null } }).select("closedAt").lean(),
+      ]);
+      const dates = [...r.map((e) => e.date || hkYmd(e.at)), ...b.map((e) => hkYmd(e.at)), ...d.map((e) => hkYmd(e.closedAt))].sort();
+      const first = dates[0];
+      if (!first || first < fromYmd || first > toYmd) continue;
+      out.push({
+        contactId, title: `First day pass visit on ${prettyDate(first)}: ask how it went`,
+        dedupeKey: `dp_feedback:${id}`, extras: { visitDate: prettyDate(first) }, data: { visitDate: first },
+      });
+    }
+    return out;
   },
 
   async inactive_30(ws, { today, cfg }) {
@@ -670,12 +731,17 @@ export async function createManualPrompt(workspaceId, user, body = {}) {
   checkKind(body.kind);
   const contact = await loadContact(workspaceId, body.contactId);
   const edit = cleanEdit(body);
+  const data = body.data && typeof body.data === "object" && !Array.isArray(body.data) ? body.data : {};
+  // 16 Dec (b): keep data.dealId and link the prompt to the deal.
+  const dealId = data.dealId && mongoose.isValidObjectId(data.dealId) && (await Deal.exists({ _id: data.dealId, workspaceId })) ? data.dealId : null;
   const prompt = await createPrompt(workspaceId, {
     kind: body.kind, contact,
+    extras: { senderName: user?.name || "The Banyan team", ...manualExtras(body.kind, data) },
+    refs: { dealId },
     title: body.title ? String(body.title).slice(0, 160) : PROMPT_RULES[body.kind].label,
     dueDate: edit.dueDate || hkToday(),
     dedupeKey: `${body.kind}:${contact._id}:${Date.now()}`,
-    data: body.data && typeof body.data === "object" ? body.data : {},
+    data,
     source: "manual", createdBy: user?._id || null,
     ...("channel" in edit ? { channel: edit.channel } : {}),
     ...("subject" in edit ? { subject: edit.subject } : {}),
@@ -684,6 +750,27 @@ export async function createManualPrompt(workspaceId, user, body = {}) {
   });
   if (!prompt) throw new AppError("This suggestion already exists.", 409, "PROMPT_EXISTS");
   return Prompt.findById(prompt._id).populate(POPULATE_CONTACT).lean().then(withLabel);
+}
+
+const PAYMENT_METHODS = { cash: "cash", payme: "PayMe", fps: "FPS", card: "card", bank_transfer: "bank transfer", stripe: "card (online)" };
+const shortDate = (value) => {
+  const ymd = DATE_RX.test(String(value || "")) ? String(value) : hkToday(value ? new Date(value) : new Date());
+  return toUtcDay(ymd).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+};
+/** Template values from a manual prompt's data (payment_receipt: amount, method, description, invoiceNumber, paidAt). */
+export function manualExtras(kind, data = {}) {
+  if (kind !== "payment_receipt") return {};
+  const amount = Number(data.amount);
+  const invoiceNumber = String(data.invoiceNumber || "").trim();
+  const paidAt = data.paidAt && !Number.isNaN(new Date(data.paidAt).getTime()) ? data.paidAt : null;
+  return {
+    amount: Number.isFinite(amount) ? amount.toLocaleString("en-HK", { minimumFractionDigits: amount % 1 ? 2 : 0, maximumFractionDigits: 2 }) : String(data.amount ?? ""),
+    method: PAYMENT_METHODS[String(data.method || "").toLowerCase()] || String(data.method || "").trim() || "card",
+    description: String(data.description || "").trim() || "Payment",
+    paidAt: shortDate(paidAt),
+    invoiceLine: invoiceNumber ? `\nInvoice number: ${invoiceNumber}` : "",
+    invoiceShort: invoiceNumber ? ` (invoice ${invoiceNumber})` : "",
+  };
 }
 
 export const BULK_LIMIT = 500;

@@ -7,6 +7,7 @@ import { Deal } from "../models/Deal.js";
 import { Booking } from "../models/Booking.js";
 import { AppError } from "../utils/AppError.js";
 import { escapeRegex, normalizePhone } from "../utils/phone.js";
+import { withSourceTag } from "../utils/contactTags.js";
 
 /*
  * Contacts are workspace records: every CRM user in the workspace can find and open
@@ -50,6 +51,8 @@ export async function createContact(data, ownerId, workspaceId) {
     }
   }
 
+  // 16 Dec (b): a source from the list adds its Sources tag.
+  if (data.source) data = { ...data, tags: withSourceTag(data.tags, data.source) };
   const contact = await Contact.create({
     ...data,
     ownerId,
@@ -226,6 +229,12 @@ export async function updateContact(contactId, workspaceId, data, userId = null)
   const before = await Contact.findOne({ _id: contactId, workspaceId }).lean();
   if (!before) {
     throw new AppError("Contact not found.", 404, "CONTACT_NOT_FOUND");
+  }
+
+  // 16 Dec (b): setting a source from the list adds its Sources tag; existing tags stay.
+  if (data.source) {
+    const tags = withSourceTag(Array.isArray(data.tags) ? data.tags : before.tags || [], data.source);
+    if (Array.isArray(data.tags) || tags.length !== (before.tags || []).length) data = { ...data, tags };
   }
 
   const contact = await Contact.findOneAndUpdate(

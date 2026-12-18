@@ -155,6 +155,21 @@ export async function adjustDayPasses(workspaceId, contactId, body = {}, user) {
   });
 }
 
+/**
+ * Member import (16 Dec b): the days left on a package, as one balance entry, only when the contact has no
+ * day pass entries yet. No price, invoice, loyalty points or emails. -> { created, balance }.
+ */
+export async function importDayPassBalance(workspaceId, contactId, days, user) {
+  return serial(String(contactId), async () => {
+    if (await DayPassEntry.exists({ workspaceId, contactId })) return { created: false, balance: await sumBalance(workspaceId, contactId) };
+    if (days > 0)
+      await DayPassEntry.create({ workspaceId, contactId, type: "adjust", days, note: IMPORT_NOTE, by: actorName(user), byId: user?._id || null });
+    const account = await refreshAccount(workspaceId, contactId);
+    return { created: days > 0, balance: account.balance };
+  });
+}
+export const IMPORT_NOTE = "Imported from the members list";
+
 /* ---------- emails ---------- */
 
 function balanceEmail(contact, balance, lastUsedDate) {

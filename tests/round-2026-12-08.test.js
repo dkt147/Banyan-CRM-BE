@@ -294,7 +294,7 @@ test("A rules: dry run, run, idempotent, expiry, settings; renewal emails off by
   const patched = await api("/prompts/rules/vo_presence_balance", { method: "PATCH", body: { settings: { dayOfMonth: 1 } } });
   assert.equal(patched.json.data.settings.dayOfMonth, 1);
 
-  const expected = { renewal: 1, daypass_upgrade: 1, membership_offer: 1, desk_upgrade: 1, inactive_30: 1, room_returning: 1, room_review: 1, tour_day_pass: 1, tour_followup: 1, tour_no_reply: 1, membership_ended: 1, vo_presence_balance: 1 };
+  const expected = { renewal: 1, daypass_upgrade: 1, membership_offer: 1, desk_upgrade: 1, inactive_30: 1, room_returning: 1, room_review: 1, tour_day_pass: 1, tour_followup: 1, tour_no_reply: 1, membership_ended: 1, vo_presence_balance: 1, daypass_feedback: 0 }; // 16 Dec (b): no first-ever visit in the last week here
   const before = await M.Prompt.countDocuments();
   const dry = await api("/prompts/rules/run?dryRun=true", { method: "POST" });
   assert.equal(dry.status, 200, JSON.stringify(dry.json));

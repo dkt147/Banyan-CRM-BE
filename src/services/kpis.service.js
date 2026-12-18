@@ -23,6 +23,7 @@ import { Pipeline } from "../models/Pipeline.js";
 import { PipelineStage } from "../models/PipelineStage.js";
 import { AppError } from "../utils/AppError.js";
 import { hkInstant } from "../utils/hkTime.js";
+import { DAY_PASS_PRODUCT_TYPES, SINGLE_PASS_PRODUCT_TYPES } from "../utils/productTypes.js";
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -278,14 +279,14 @@ async function repeatBooking(ws, { start, end }) {
     Booking.find({ workspaceId: ws, externalRef: { $type: "string" }, contactId: { $ne: null }, startAt: range, "metadata.wp.status": "paid", "metadata.wp.payment.mode": { $ne: "test" } })
       .select("contactId metadata.wp.roomKey").lean(),
     EventRegistration.find({ workspaceId: ws, contactId: { $ne: null }, registeredAt: range, status: { $nin: ["cancelled", "refunded"] } }).select("contactId").lean(),
-    Deal.find({ workspaceId: ws, status: "won", productType: { $in: ["day_pass", "day_pass_package"] }, closedAt: range, "metadata.isTest": { $ne: true } }).select("contactId productType").lean(),
+    Deal.find({ workspaceId: ws, status: "won", productType: { $in: DAY_PASS_PRODUCT_TYPES }, closedAt: range, "metadata.isTest": { $ne: true } }).select("contactId productType").lean(),
     DayPassEntry.find({ workspaceId: ws, type: "purchase", at: range }).select("contactId days").lean(),
   ]);
   const products = {
     meeting_room: rooms.filter((b) => b.metadata?.wp?.roomKey !== "library"),
     library: rooms.filter((b) => b.metadata?.wp?.roomKey === "library"),
     event_ticket: tickets,
-    day_pass: [...dayPassDeals.filter((d) => d.productType === "day_pass"), ...dayPassEntries.filter((e) => e.days < 10)],
+    day_pass: [...dayPassDeals.filter((d) => SINGLE_PASS_PRODUCT_TYPES.includes(d.productType)), ...dayPassEntries.filter((e) => e.days < 10)],
     day_pass_package: [...dayPassDeals.filter((d) => d.productType === "day_pass_package"), ...dayPassEntries.filter((e) => e.days >= 10)],
   };
   const labels = { meeting_room: "Meeting rooms", library: "The Library", event_ticket: "Event tickets", day_pass: "Day pass (single)", day_pass_package: "Day pass package" };

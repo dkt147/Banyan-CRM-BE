@@ -24,7 +24,31 @@ export const TAG_CATALOGUE = [
   { key: "newsletter", group: "source", label: "Newsletter", description: "Signed up for the newsletter (also added to Flodesk).", automatic: true },
   { key: "walk_in", group: "source", label: "Walk-in", description: "Filled in the walk-in form at reception.", automatic: true },
   { key: "eventbrite", group: "source", label: "Eventbrite", description: "Signed up for a Banyan event on Eventbrite.", automatic: true },
+  // 16 Dec (b): one source list ("How they found us"); these match the remaining values.
+  { key: "phone_call", group: "source", label: "Phone call", description: "First contact was a phone call.", automatic: true },
+  { key: "referral", group: "source", label: "Referral", description: "Referred by someone.", automatic: true },
+  { key: "instagram", group: "source", label: "Instagram", description: "Found us on Instagram.", automatic: true },
+  { key: "facebook", group: "source", label: "Facebook", description: "Found us on Facebook.", automatic: true },
+  { key: "linkedin", group: "source", label: "LinkedIn", description: "Found us on LinkedIn.", automatic: true },
+  { key: "broker", group: "source", label: "Broker / agent", description: "Came through a broker or agent.", automatic: true },
+  { key: "event", group: "source", label: "Event", description: "Met us at an event.", automatic: true },
 ];
+
+/** 16 Dec (b): the one source list (contact "How they found us" and deal "Lead source"). */
+export const SOURCE_VALUES = ["walk_in", "phone", "referral", "website", "email", "whatsapp", "instagram", "facebook", "linkedin", "broker", "event", "other"];
+/** Source value -> the Sources tag it adds. "other", free text and anything else add none. */
+export const SOURCE_TAGS = {
+  walk_in: "walk_in", phone: "phone_call", referral: "referral", website: "website_enquiry", email: "email_lead",
+  whatsapp: "whatsapp_lead", instagram: "instagram", facebook: "facebook", linkedin: "linkedin", broker: "broker", event: "event",
+};
+
+/** tags plus the source's tag (never removes one, no duplicate, not past MAX_TAGS_PER_CONTACT). */
+export function withSourceTag(tags, source) {
+  const list = Array.isArray(tags) ? [...tags] : [];
+  const tag = SOURCE_TAGS[String(source ?? "").trim()];
+  if (!tag || list.includes(tag) || list.length >= MAX_TAGS_PER_CONTACT) return list;
+  return [...list, tag];
+}
 
 /** "Active Member" / "active-member" / " ACTIVE member " -> "active_member". */
 export function normalizeTag(value) {

@@ -18,6 +18,7 @@ import { Workspace } from "../models/Workspace.js";
 import { AppError } from "../utils/AppError.js";
 import { REVENUE_TYPES, REVENUE_TYPE_KEYS } from "../utils/revenueTypes.js";
 import { getConnectedIntegration, getProviderAccessToken, providerJson } from "./providerApi.service.js";
+import { isDayPassProduct } from "../utils/productTypes.js";
 
 const XERO_API = "https://api.xero.com/api.xro/2.0";
 const CODE = /^[A-Za-z0-9]{1,10}$/;
@@ -176,7 +177,7 @@ export async function resolveRevenueType(invoice) {
   const dealId = invoice.dealId?._id || invoice.dealId;
   if (dealId) {
     const deal = await Deal.findOne({ _id: dealId, workspaceId: ws }).select("productType").lean();
-    if (deal?.productType === "day_pass" || deal?.productType === "day_pass_package") return { type: "day_pass", from: "day_pass" };
+    if (isDayPassProduct(deal?.productType)) return { type: "day_pass", from: "day_pass" };
     if (deal?.productType === "event") return { type: "events", from: "event" };
   }
   return { type: "other", from: "default" };

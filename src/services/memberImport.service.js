@@ -19,11 +19,22 @@ import { AppError } from "../utils/AppError.js";
 import { hkInstant, hkToday, parseHkDate } from "../utils/hkTime.js";
 import { escapeRegex, normalizePhone } from "../utils/phone.js";
 import { syncAllowanceForMembership } from "./membershipAllowance.service.js";
+import { DayPassEntry } from "../models/DayPassEntry.js";
+import { importDayPassBalance } from "./dayPass.service.js";
 
 export const IMPORT_LIMIT = 1000;
 const OFFICE_HOURS_PER_DESK = 2; // 2 Dec decision: private offices get 2 meeting room hours per desk
 const MAX_IMPORT_HOURS = 1000;
 const HOURS_ERROR = "Meeting room hours must be a number from 0 to 1000 (whole or .5).";
+
+const DAY_PASS_ERROR = "Day pass days left must be a number from 0 to 100 (whole or .5).";
+/** 16 Dec (b): optional dayPassDays per row (days left on a Flex package). null when not given; throws when invalid. */
+export function rowDayPassDays(value) {
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) return null;
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value.trim()) : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > 100 || !Number.isInteger(n * 2)) throw new AppError(DAY_PASS_ERROR, 422);
+  return n;
+}
 
 /** 16 Dec: optional meetingRoomHours per row. null when not given (keep the plan rule); throws when invalid. */
 export function rowMeetingRoomHours(value) {
@@ -67,7 +78,7 @@ export async function importMembers(workspaceId, user, body = {}) {
     byEmail: new Map(), byPhone: new Map(), byId: new Map(),
     companies: new Map(), membershipKeys: new Set(),
     createdContacts: new Set(), matchedContacts: new Set(), createdCompanies: new Set(), matchedCompanies: new Set(),
-    timelined: new Set(), companyNames: new Map(), notes: new Set(),
+    timelined: new Set(), companyNames: new Map(), notes: new Set(), dayPassSet: new Set(),
   };
   const summary = { rows: rows.length, contactsCreated: 0, contactsMatched: 0, companiesCreated: 0, companiesMatched: 0, membershipsCreated: 0, skipped: 0, errors: 0 };
   const results = [];
@@ -141,6 +152,7 @@ export async function importMembers(workspaceId, user, body = {}) {
       const price = r.price === undefined || r.price === null || r.price === "" ? null : Number(r.price);
       if (price !== null && (!Number.isFinite(price) || price < 0)) throw new AppError("Price must be 0 or more.", 422);
       const hoursGiven = rowMeetingRoomHours(r.meetingRoomHours);
+      const dayPassDays = rowDayPassDays(r.dayPassDays);
 
       /* 1. contact */
       let contact = await findContact(email, phone);
@@ -214,7 +226,7 @@ export async function importMembers(workspaceId, user, body = {}) {
       /* 3-4. plan and membership */
       let membershipCreated = false;
       let alreadyHas = false;
-      if (!plan) messages.push("No plan: contact only");
+      if (!plan) { if (dayPassDays === null) messages.push("No plan: contact only"); }
       else {
         const startAt = startOf(startDate);
         const endAt = startOf(endDate);
@@ -246,6 +258,23 @@ export async function importMembers(workspaceId, user, body = {}) {
         }
       }
 
+      /* 4b. day pass balance (16 Dec b) */
+      let dayPassAdded = false;
+      let dayPassAlreadySet = false;
+      if (dayPassDays !== null) {
+        const id = String(contact._id);
+        const hasEntries = st.dayPassSet.has(id) || (!contactCreated && (await DayPassEntry.exists({ workspaceId, contactId: contact._id })));
+        if (hasEntries) {
+          dayPassAlreadySet = true;
+          messages.push("Day pass balance already set; not changed.");
+        } else if (dayPassDays > 0) {
+          if (!dryRun) await importDayPassBalance(workspaceId, contact._id, dayPassDays, user);
+          st.dayPassSet.add(id);
+          dayPassAdded = true;
+          messages.push(`Day pass balance: ${dayPassDays} day${dayPassDays === 1 ? "" : "s"}.`);
+        }
+      }
+
       /* 5. notes */
       // The same note is never added twice, so re-running the same file is safe.
       const noteText = clean(r.notes).slice(0, 5000);
@@ -259,12 +288,19 @@ export async function importMembers(workspaceId, user, body = {}) {
       }
 
       // Nothing new for an existing contact: skip (re-running the same file only gives skips).
-      if (!contactCreated && !membershipCreated && !changed && !noteAdded) {
+      const nothingNew = !contactCreated && !membershipCreated && !changed && !noteAdded && !dayPassAdded;
+      // 16 Dec (b): a balance already set is reported as an update (with its message), never written again.
+      if (nothingNew && dayPassAlreadySet) out.status = "update";
+      else if (nothingNew) {
         out.status = "skip";
-        if (!alreadyHas && !plan) messages.splice(messages.indexOf("No plan: contact only"), 1, "Already in the CRM; nothing to add.");
+        const i = messages.indexOf("No plan: contact only");
+        if (!alreadyHas && !plan) {
+          if (i >= 0) messages.splice(i, 1, "Already in the CRM; nothing to add.");
+          else messages.push("Already in the CRM; nothing to add.");
+        }
         summary.skipped += 1;
       }
-      if (!dryRun && out.status !== "skip" && !st.timelined.has(String(contact._id))) {
+      if (!dryRun && !nothingNew && !st.timelined.has(String(contact._id))) {
         st.timelined.add(String(contact._id));
         await Activity.create({
           workspaceId, type: "import", userId: user._id, contactId: contact._id, companyId: contact.companyId || undefined,

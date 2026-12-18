@@ -91,6 +91,8 @@ export async function createDeal(workspaceId, userId, payload) {
     !(await Company.exists({ _id: payload.companyId, workspaceId }))
   )
     throw new AppError("Company not found", 404, "COMPANY_NOT_FOUND");
+  // 16 Dec (b): no lead source given -> the contact's source.
+  if (!String(payload.source ?? "").trim() && contact.source) payload = { ...payload, source: contact.source };
   const d = await Deal.create({
     ...payload,
     workspaceId,

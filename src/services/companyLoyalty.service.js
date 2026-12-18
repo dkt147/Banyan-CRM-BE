@@ -19,6 +19,7 @@ import { LoyaltyTier } from "../models/LoyaltyTier.js";
 import { AppError } from "../utils/AppError.js";
 import { hkInstant, hkParts } from "../utils/hkTime.js";
 import { escapeRegex } from "../utils/phone.js";
+import { DAY_PASS_PRODUCT_TYPES } from "../utils/productTypes.js";
 
 // Placeholders until the client agrees names and thresholds; only created when no tier exists.
 export const PLACEHOLDER_TIERS = [
@@ -65,7 +66,7 @@ export async function companySpend(workspaceId, { companyIds = null, now = new D
       workspaceId: ws, externalRef: { $type: "string" }, "metadata.wp.status": "paid", "metadata.wp.payment.mode": "live",
       "metadata.wp.payment.method": { $ne: "credits" },
     }).select("contactId companyId createdAt metadata.wp.payment").lean(),
-    Deal.find({ workspaceId: ws, "metadata.isTest": { $ne: true }, status: "won", productType: { $in: ["day_pass", "day_pass_package"] }, closedAt: range })
+    Deal.find({ workspaceId: ws, "metadata.isTest": { $ne: true }, status: "won", productType: { $in: DAY_PASS_PRODUCT_TYPES }, closedAt: range })
       .select("contactId companyId closedAt value").lean(),
     Invoice.find({ workspaceId: ws, status: "paid", paidAt: range, "metadata.isTest": { $ne: true } }).select("contactId companyId paidAt total").lean(),
   ]);

@@ -10,6 +10,7 @@ import { Deal } from "../models/Deal.js";
 import { Invoice } from "../models/Invoice.js";
 import { AppError } from "../utils/AppError.js";
 import { HK_TZ, hkInstant } from "../utils/hkTime.js";
+import { DAY_PASS_PRODUCT_TYPES } from "../utils/productTypes.js";
 
 export const REPORT_METRICS = [
   "revenue", "roomRevenue", "roomHours", "bookings", "dayPasses",
@@ -94,7 +95,7 @@ export async function periodicReport(workspaceId, { period = "month", from, to }
       "startAt",
       { bookings: { $sum: 1 } },
     ),
-    grouped(Deal, { workspaceId: ws, ...LIVE_DEALS, status: "won", productType: { $in: ["day_pass", "day_pass_package"] }, closedAt: range }, "closedAt", { dayPasses: { $sum: 1 } }),
+    grouped(Deal, { workspaceId: ws, ...LIVE_DEALS, status: "won", productType: { $in: DAY_PASS_PRODUCT_TYPES }, closedAt: range }, "closedAt", { dayPasses: { $sum: 1 } }),
     grouped(Contact, { workspaceId: ws, createdAt: range }, "createdAt", { newContacts: { $sum: 1 } }),
     grouped(Deal, { workspaceId: ws, ...LIVE_DEALS, createdAt: range }, "createdAt", { newDeals: { $sum: 1 } }),
     grouped(Deal, { workspaceId: ws, ...LIVE_DEALS, status: { $in: ["won", "lost"] }, closedAt: range }, "closedAt", {

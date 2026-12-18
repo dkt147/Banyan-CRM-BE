@@ -11,6 +11,7 @@ export function createResourceService(Model, config = {}) {
     validate = null, // optional (payload, existingDoc | null) => throws AppError
     afterChange = null, // optional async (workspaceId, { before, after, userId, action }) after a write
     baseFilter = null, // optional filter every list/get/update/delete adds (e.g. hide private documents)
+    decorateList = null, // optional async (workspaceId, items) => items, for computed list fields
   } = config;
   function base(workspaceId) {
     return { workspaceId, ...(baseFilter || {}) };
@@ -42,7 +43,7 @@ export function createResourceService(Model, config = {}) {
       Model.countDocuments(filter),
     ]);
     return {
-      items,
+      items: decorateList ? await decorateList(workspaceId, items) : items,
       pagination: { page, limit, total, pages: Math.ceil(total / limit) },
     };
   }

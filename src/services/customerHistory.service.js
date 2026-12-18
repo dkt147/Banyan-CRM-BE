@@ -6,6 +6,7 @@
 import { Booking } from "../models/Booking.js";
 import { DayPassEntry } from "../models/DayPassEntry.js";
 import { Deal } from "../models/Deal.js";
+import { DAY_PASS_PRODUCT_TYPES } from "../utils/productTypes.js";
 
 /** before: only purchases before this instant count; except: { bookingId?, dealId? } to leave out. */
 export async function isReturningCustomer(workspaceId, contactId, { before = new Date(), except = {} } = {}) {
@@ -16,7 +17,7 @@ export async function isReturningCustomer(workspaceId, contactId, { before = new
       $or: [{ paymentStatus: "paid" }, { "metadata.wp.status": "paid" }],
     }),
     Deal.exists({
-      workspaceId, contactId, status: "won", productType: { $in: ["day_pass", "day_pass_package"] }, createdAt: { $lt: before },
+      workspaceId, contactId, status: "won", productType: { $in: DAY_PASS_PRODUCT_TYPES }, createdAt: { $lt: before },
       ...(except.dealId ? { _id: { $ne: except.dealId } } : {}),
     }),
     DayPassEntry.exists({ workspaceId, contactId, type: "purchase", at: { $lt: before } }),

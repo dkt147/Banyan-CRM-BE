@@ -29,6 +29,15 @@ import { Form } from "../models/Form.js";
 import { createResourceService } from "../services/resource.service.js";
 import { validateMembership, validateMembershipPlan } from "./membershipValidation.js";
 import { syncAllowanceForMembership } from "../services/membershipAllowance.service.js";
+/** paymentMethod on each invoice: the latest succeeded Payment's provider, else metadata.paymentMethod. */
+async function withPaymentMethod(workspaceId, items) {
+  const paid = items.filter((i) => i.status === "paid").map((i) => i._id);
+  const payments = paid.length
+    ? await Payment.find({ workspaceId, invoiceId: { $in: paid }, status: "succeeded" }).sort({ paidAt: 1, createdAt: 1 }).select("invoiceId provider").lean()
+    : [];
+  const latest = new Map(payments.map((p) => [String(p.invoiceId), p.provider]));
+  return items.map((i) => ({ ...i, paymentMethod: latest.get(String(i._id)) || i.metadata?.paymentMethod || null }));
+}
 const defs = {
   companies: [
     Company,
@@ -172,6 +181,7 @@ const defs = {
         "membershipId",
         "createdBy",
       ],
+      decorateList: withPaymentMethod, // 16 Dec (b): "Paid by FPS"
     },
   ],
   payments: [

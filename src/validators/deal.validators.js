@@ -13,6 +13,8 @@ export const PRODUCT_TYPES = [
   "meeting_room",
   "day_pass",
   "day_pass_package",
+  "half_day_pass",
+  "hour_pass",
   "virtual_office",
   "studio",
   "event_space",

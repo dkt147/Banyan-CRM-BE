@@ -19,6 +19,7 @@ import { Deal } from "../models/Deal.js";
 import { User } from "../models/User.js";
 import { Workspace } from "../models/Workspace.js";
 import { AppError } from "../utils/AppError.js";
+import { DAY_PASS_PRODUCT_TYPES } from "../utils/productTypes.js";
 
 export const REFERRAL_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_RX = /^[ABCDEFGHJKMNPQRSTUVWXYZ2-9]{7}$/;
@@ -77,7 +78,7 @@ async function firstPurchases(workspaceId, contactIds) {
   };
   const [bookings, deals, entries] = await Promise.all([
     Booking.find({ workspaceId, contactId: { $in: contactIds }, $or: [{ paymentStatus: "paid" }, { "metadata.wp.status": "paid" }] }).select("contactId createdAt").lean(),
-    Deal.find({ workspaceId, contactId: { $in: contactIds }, status: "won", productType: { $in: ["day_pass", "day_pass_package"] } }).select("contactId closedAt createdAt").lean(),
+    Deal.find({ workspaceId, contactId: { $in: contactIds }, status: "won", productType: { $in: DAY_PASS_PRODUCT_TYPES } }).select("contactId closedAt createdAt").lean(),
     DayPassEntry.find({ workspaceId, contactId: { $in: contactIds }, type: "purchase" }).select("contactId at").lean(),
   ]);
   for (const b of bookings) keep(b.contactId, b.createdAt);

@@ -14,6 +14,7 @@ import { Invoice } from "../models/Invoice.js";
 import { Pipeline } from "../models/Pipeline.js";
 import { AppError } from "../utils/AppError.js";
 import { HK_TZ, hkInstant } from "../utils/hkTime.js";
+import { DAY_PASS_PRODUCT_TYPES } from "../utils/productTypes.js";
 
 const DAY_MS = 86400000;
 const HK_OFFSET_MS = 8 * 3600000;
@@ -104,6 +105,8 @@ const PRODUCT_TO_REVENUE = {
   meeting_room: "meeting_rooms",
   day_pass: "day_passes",
   day_pass_package: "day_passes",
+  half_day_pass: "day_passes",
+  hour_pass: "day_passes",
 };
 const PIPELINE_TO_REVENUE = { membership: "coworking", "private-office": "private_office", "virtual-office": "virtual_office", "venue-hire": "events" };
 
@@ -114,7 +117,7 @@ async function revenueBreakdown(ws, { range, keyOf }, t) {
       "metadata.wp.payment.method": { $ne: "credits" },
       $or: [{ "metadata.wp.payment.paidAt": { $exists: true, $ne: null } }, { createdAt: range }],
     }).select("createdAt metadata.wp.payment").lean(),
-    Deal.find({ workspaceId: ws, "metadata.isTest": { $ne: true }, status: "won", productType: { $in: ["day_pass", "day_pass_package"] }, closedAt: range })
+    Deal.find({ workspaceId: ws, "metadata.isTest": { $ne: true }, status: "won", productType: { $in: DAY_PASS_PRODUCT_TYPES }, closedAt: range })
       .select("closedAt value").lean(),
     Invoice.find({ workspaceId: ws, status: "paid", paidAt: range, "metadata.isTest": { $ne: true } }).select("paidAt total dealId").lean(),
   ]);

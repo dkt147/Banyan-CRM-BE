@@ -98,11 +98,11 @@ async function buildScope(type, workspaceId, entity) {
  * with the contact's/company's bookings, so "every product purchased" is in one place.
  */
 export const PURCHASE_PRODUCT_TYPES = [
-  "day_pass", "day_pass_package", "transactional", "meeting_room", "venue_hire",
+  "day_pass", "day_pass_package", "half_day_pass", "hour_pass", "transactional", "meeting_room", "venue_hire",
   "studio", "event_space", "photoshoot", "podcast",
 ];
 const PRODUCT_LABELS = {
-  day_pass: "Day pass", day_pass_package: "Day pass package", transactional: "Purchase", meeting_room: "Meeting room",
+  day_pass: "Day pass", day_pass_package: "Day pass package", half_day_pass: "Half day pass", hour_pass: "Hour pass", transactional: "Purchase", meeting_room: "Meeting room",
   venue_hire: "Venue hire", studio: "Studio", event_space: "Event space", photoshoot: "Photoshoot", podcast: "Podcast studio",
 };
 const money = (value, currency = "HKD") =>
