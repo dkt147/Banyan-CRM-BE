@@ -1,5 +1,4 @@
 import { allDayToHk } from "../utils/hkTime.js";
-import { User } from "../models/User.js";
 import { Deal } from "../models/Deal.js";
 import { PipelineStage } from "../models/PipelineStage.js";
 import { Task } from "../models/Task.js";
@@ -20,6 +19,7 @@ import {
 import { buildMime, htmlToText, looksLikeHtml, MAX_EMAIL_BODY_BYTES } from "../utils/mail.js";
 import { getTemplate, loadTemplateContext, renderString, renderTemplate, templateValues } from "../services/template.service.js";
 import { assertCalendarEventWritable, assertSyncCalendarWritable, importRulesFor } from "../services/roomCalendar.service.js";
+import { ingestGmailMessage, internalMatcher } from "../services/gmailIngest.service.js";
 
 function gmailHeader(value, name) {
   const normalized = String(value || "").trim();
@@ -239,29 +239,6 @@ export const sendGmailMessage = asyncHandler(async (req, res) => {
   });
 });
 
-function decodeGmailBody(data) {
-  if (!data) return "";
-  try {
-    return Buffer.from(
-      String(data).replace(/-/g, "+").replace(/_/g, "/"),
-      "base64",
-    ).toString("utf8");
-  } catch {
-    return "";
-  }
-}
-
-function collectGmailBodies(payload, bodies = { plain: "", html: "" }) {
-  if (!payload) return bodies;
-  const decoded = decodeGmailBody(payload.body?.data);
-  if (payload.mimeType === "text/plain" && decoded && !bodies.plain)
-    bodies.plain = decoded;
-  if (payload.mimeType === "text/html" && decoded && !bodies.html)
-    bodies.html = decoded;
-  for (const part of payload.parts || []) collectGmailBodies(part, bodies);
-  return bodies;
-}
-
 function headerValue(message, name) {
   return (
     (message.payload?.headers || []).find(
@@ -275,34 +252,6 @@ function parseEmailAddress(value) {
   const bracket = raw.match(/<([^<>]+)>/);
   const email = (bracket?.[1] || raw).trim().replace(/^mailto:/i, "");
   return email.includes("@") ? email.toLowerCase() : "";
-}
-
-function parseDisplayName(value, fallback) {
-  const raw = String(value || "").trim();
-  const withoutAddress = raw
-    .replace(/<[^<>]+>/g, "")
-    .replace(/^"|"$/g, "")
-    .trim();
-  return (
-    withoutAddress || fallback || parseEmailAddress(raw) || "Email contact"
-  );
-}
-
-function plainTextFromHtml(html) {
-  return String(html || "")
-    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, " ")
-    .replace(/<br\s*\/?\s*>/gi, "\n")
-    .replace(/<\/p>/gi, "\n\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/[ \t]+/g, " ")
-    .trim();
 }
 
 export const syncGmailInbox = asyncHandler(async (req, res) => {
@@ -325,7 +274,7 @@ export const syncGmailInbox = asyncHandler(async (req, res) => {
   const references = listing.messages || [];
   let synced = 0;
   let skipped = 0;
-  const connectedEmail = String(integration.config?.email || "").toLowerCase();
+  const isInternal = await internalMatcher(req.workspaceId, integration.config?.email || integration.accountName);
 
   for (let offset = 0; offset < references.length; offset += 5) {
     const batch = references.slice(offset, offset + 5);
@@ -340,102 +289,10 @@ export const syncGmailInbox = asyncHandler(async (req, res) => {
     );
 
     for (const message of messages) {
-      if (
-        !message.id ||
-        (await Message.exists({
-          "metadata.gmailMessageId": message.id,
-          workspaceId: req.workspaceId,
-        }))
-      ) {
-        skipped += 1;
-        continue;
-      }
-      const fromHeader = headerValue(message, "From");
-      const toHeader = headerValue(message, "To");
-      const fromEmail = parseEmailAddress(fromHeader);
-      const toEmail = parseEmailAddress(toHeader);
-      const direction =
-        connectedEmail && fromEmail === connectedEmail ? "outbound" : "inbound";
-      const participantEmail =
-        direction === "inbound" ? fromEmail : toEmail || fromEmail;
-      const participantName =
-        direction === "inbound"
-          ? parseDisplayName(fromHeader, fromEmail)
-          : parseDisplayName(toHeader, toEmail);
-      const subject = headerValue(message, "Subject") || "(no subject)";
-      const bodyParts = collectGmailBodies(message.payload);
-      const body =
-        bodyParts.plain ||
-        plainTextFromHtml(bodyParts.html) ||
-        "[Email message has no readable text body]";
-      const sentAt = message.internalDate
-        ? new Date(Number(message.internalDate))
-        : new Date();
-      let contact = participantEmail
-        ? await Contact.findOne({ workspaceId: req.workspaceId, email: participantEmail })
-        : null;
-      let inboxOwner = null;
-      if (direction === "inbound" && participantEmail && !contact) {
-        inboxOwner = await User.findOne({ workspaceId: req.workspaceId, role: "admin", isActive: true }).sort({ createdAt: 1 });
-        if (!inboxOwner) inboxOwner = await User.findOne({ workspaceId: req.workspaceId, isActive: true }).sort({ createdAt: 1 });
-        if (inboxOwner) contact = await Contact.findOneAndUpdate(
-          { workspaceId: req.workspaceId, email: participantEmail },
-          { $setOnInsert: { workspaceId: req.workspaceId, ownerId: inboxOwner._id, firstName: String(participantName || participantEmail).slice(0, 100), lastName: "", email: participantEmail, source: "email", tags: ["email_lead"], notes: "Contact created automatically from an inbound email." } },
-          { new: true, upsert: true, setDefaultsOnInsert: true },
-        );
-      }
-      const priorConversation = await Conversation.findOne({ workspaceId: req.workspaceId, channel: "email", externalThreadId: message.threadId || message.id }).select("_id").lean();
-      const conversation = await Conversation.findOneAndUpdate(
-        {
-          workspaceId: req.workspaceId,
-          channel: "email",
-          externalThreadId: message.threadId || message.id,
-        },
-        {
-          $setOnInsert: {
-            workspaceId: req.workspaceId,
-            channel: "email",
-            externalThreadId: message.threadId || message.id,
-            contactId: contact?._id,
-            participantName,
-            participantAddress: participantEmail || fromEmail,
-            status: "open",
-          },
-          $set: { lastMessageAt: sentAt, subject },
-          ...(direction === "inbound" &&
-          (message.labelIds || []).includes("UNREAD")
-            ? { $inc: { unreadCount: 1 } }
-            : {}),
-        },
-        { new: true, upsert: true, setDefaultsOnInsert: true },
-      );
-      await Message.create({
-        workspaceId: req.workspaceId,
-        conversationId: conversation._id,
-        direction,
-        senderName: parseDisplayName(fromHeader, fromEmail),
-        senderAddress: fromEmail,
-        body: String(body).slice(0, 10000),
-        sentAt,
-        status: direction === "inbound" ? "received" : "sent",
-        metadata: {
-          provider: "gmail",
-          gmailMessageId: message.id,
-          gmailThreadId: message.threadId || "",
-          labelIds: message.labelIds || [],
-          subject,
-          to: toHeader,
-        },
-      });
-      if (direction === "inbound" && !priorConversation) {
-        const assignee = inboxOwner || await User.findOne({ workspaceId: req.workspaceId, role: "admin", isActive: true }).sort({ createdAt: 1 });
-        if (assignee) {
-          const hk = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Hong_Kong", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).filter((part) => part.type !== "literal").map((part) => [part.type, Number(part.value)]));
-          const dueAt = new Date(Date.UTC(hk.year, hk.month - 1, hk.day, 15, 59, 59, 999));
-          await Task.create({ workspaceId: req.workspaceId, title: `Respond to new email enquiry — ${String(participantName || participantEmail).slice(0, 100)}`.slice(0, 200), description: `Review the new inbound email: ${subject}. Reply today and create a deal once the requested service is clear.`, contactId: contact?._id, assignedTo: assignee._id, createdBy: assignee._id, dueAt, priority: "high", source: "system", metadata: { trigger: "new_inbound_email", conversationId: String(conversation._id) } });
-        }
-      }
-      synced += 1;
+      // 18 Dec: one ingest for the button and the poller (internal senders, To/Cc, forwards).
+      const outcome = await ingestGmailMessage({ workspaceId: req.workspaceId, isInternal, unreadFromLabel: true }, message);
+      if (outcome === "synced") synced += 1;
+      else skipped += 1;
     }
   }
   await Integration.updateOne(
