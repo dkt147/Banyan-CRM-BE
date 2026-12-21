@@ -27,6 +27,7 @@ import { AuditLog } from "../models/AuditLog.js";
 import { Resource } from "../models/Resource.js";
 import { Form } from "../models/Form.js";
 import { createResourceService } from "../services/resource.service.js";
+import { invoiceSearchClauses } from "../services/invoiceSearch.service.js";
 import { validateMembership, validateMembershipPlan } from "./membershipValidation.js";
 import { syncAllowanceForMembership } from "../services/membershipAllowance.service.js";
 /** paymentMethod on each invoice: the latest succeeded Payment's provider, else metadata.paymentMethod. */
@@ -182,6 +183,7 @@ const defs = {
         "createdBy",
       ],
       decorateList: withPaymentMethod, // 16 Dec (b): "Paid by FPS"
+      searchClauses: invoiceSearchClauses, // 21 Dec: contact, company and Xero contact name
     },
   ],
   payments: [

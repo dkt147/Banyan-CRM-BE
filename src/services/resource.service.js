@@ -1,4 +1,5 @@
 import { AppError } from "../utils/AppError.js";
+import { escapeRegex } from "../utils/phone.js";
 
 export function createResourceService(Model, config = {}) {
   const {
@@ -12,6 +13,7 @@ export function createResourceService(Model, config = {}) {
     afterChange = null, // optional async (workspaceId, { before, after, userId, action }) after a write
     baseFilter = null, // optional filter every list/get/update/delete adds (e.g. hide private documents)
     decorateList = null, // optional async (workspaceId, items) => items, for computed list fields
+    searchClauses = null, // optional async (workspaceId, search) => extra $or clauses for ?search=
   } = config;
   function base(workspaceId) {
     return { workspaceId, ...(baseFilter || {}) };
@@ -20,10 +22,15 @@ export function createResourceService(Model, config = {}) {
     const page = Math.max(Number(query.page) || 1, 1),
       limit = Math.min(Math.max(Number(query.limit) || 25, 1), 100);
     const filter = base(workspaceId);
-    if (query.search && searchable.length)
-      filter.$or = searchable.map((f) => ({
-        [f]: { $regex: String(query.search), $options: "i" },
+    const search = String(query.search ?? "").trim().slice(0, 200);
+    if (search && (searchable.length || searchClauses)) {
+      // Escaped: "(" or "+" in a search is plain text, not a regex (21 Dec).
+      const or = searchable.map((f) => ({
+        [f]: { $regex: escapeRegex(search), $options: "i" },
       }));
+      if (searchClauses) or.push(...(await searchClauses(workspaceId, search)));
+      filter.$or = or.length ? or : [{ _id: null }];
+    }
     const reserved = new Set(["page", "limit", "search", "sort", "order"]);
     for (const [k, v] of Object.entries(query)) {
       if (reserved.has(k) || v === "" || v == null) continue;
