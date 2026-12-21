@@ -50,16 +50,25 @@ export async function invoiceSearchClauses(workspaceId, search) {
 const personName = (c) => (c ? [c.firstName, c.lastName].filter(Boolean).join(" ") || c.email || "" : "");
 
 /**
- * The invoices group of GET /search: invoice-number prefix matches first, then
- * invoices whose customer matches. At most `limit` items.
+ * The invoices group of GET /search: numbers that start with the term first, then
+ * numbers that contain it, then invoices whose customer matches. At most `limit` items.
  */
 export async function searchInvoicesForTopBar(workspaceId, term, limit = 5) {
   const select = "invoiceNumber total currency status dueAt contactId companyId metadata.xeroContactName";
   const populate = (q) => q.populate("contactId", "firstName lastName email").populate("companyId", "name");
-  const byNumber = await populate(
+  const prefix = await populate(
     Invoice.find({ workspaceId, invoiceNumber: { $regex: `^${escapeRegex(term)}`, $options: "i" } })
       .select(select).sort({ dueAt: -1, createdAt: -1 }).limit(limit),
   ).lean();
+  // Then numbers that contain the term elsewhere ("0600" finds INV-0600).
+  let contains = [];
+  if (prefix.length < limit) {
+    contains = await populate(
+      Invoice.find({ workspaceId, _id: { $nin: prefix.map((i) => i._id) }, invoiceNumber: { $regex: escapeRegex(term), $options: "i" } })
+        .select(select).sort({ dueAt: -1, createdAt: -1 }).limit(limit - prefix.length),
+    ).lean();
+  }
+  const byNumber = [...prefix, ...contains];
   let rest = [];
   if (byNumber.length < limit) {
     rest = await populate(

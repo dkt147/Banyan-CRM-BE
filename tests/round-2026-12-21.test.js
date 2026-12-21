@@ -115,7 +115,12 @@ test("3 GET /search returns an invoices group: number prefix first, then custome
   assert.deepEqual([hit._id, hit.invoiceNumber, hit.total, hit.currency, hit.status, hit.contactName, hit.companyName],
     [String(ids.a), "INV-0600", 1000, "HKD", "awaiting", "TEST Aliceberg", ""]);
 
-  assert.deepEqual((await api("/search?q=0600")).json.data.invoices, [], "prefix match only on the number");
+  assert.deepEqual((await api("/search?q=0600")).json.data.invoices.map((i) => i.invoiceNumber), ["INV-0600"], "number contains the term");
+  // Starts-with first: "INV-06" on a number that only contains it comes after the prefix matches.
+  const wsId = (await M.Invoice.findById(ids.a)).workspaceId;
+  await M.Invoice.create({ workspaceId: wsId, createdBy: new mongoose.Types.ObjectId(), invoiceNumber: "CN-INV-0699", dueAt: new Date(Date.UTC(2027, 0, 31)) });
+  const order = (await api("/search?q=inv-06")).json.data.invoices.map((i) => i.invoiceNumber);
+  assert.deepEqual(order, ["INV-0611", "INV-0602", "INV-0600", "CN-INV-0699"], "prefix matches (newest due first), then contains, despite the later due date");
 
   const name = await api("/search?q=aliceberg");
   assert.deepEqual(name.json.data.invoices.map((i) => i.invoiceNumber), ["INV-0600"], "contact name");
