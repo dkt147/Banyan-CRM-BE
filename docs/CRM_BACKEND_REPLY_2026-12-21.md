@@ -29,7 +29,8 @@ It is filled in on each pull, so invoices pulled before this field was added get
 
 The response now has an `invoices` array next to `contacts`, `companies`, `deals` and `bookings`. It is empty for terms shorter than 2 characters, like the other groups.
 
-- First come invoices whose number starts with the term (case-insensitive), newest due date first. For example, "INV-06" finds INV-0600, but "0600" doesn't, because only the start of the number is matched.
+- First come invoices whose number starts with the term (case-insensitive), newest due date first.
+- Then come invoices whose number contains the term elsewhere, so "0600" finds INV-0600 (follow-up, see below).
 - Then come invoices whose contact, company or Xero contact name matches, until there are 5 in total.
 
 Each item:
@@ -52,4 +53,8 @@ The 5-item cap applies even if `limit` is set higher on `/search`.
 - a search combined with the status filter, paging and newest-due-first sorting;
 - a Xero invoice with no contact, found by `metadata.xeroContactName`, including a name with brackets;
 - regex characters on `/invoices`, `/companies`, `/payments` and `/agreements`, all 200, with `.*` matching nothing;
-- the `/search` invoices group: its fields, prefix-only number matching, contact, company and Xero name matches, number matches before customer matches, the 5-item cap, no results from another workspace, and a regex-character term.
+- the `/search` invoices group: its fields, number matching (starts-with before contains), contact, company and Xero name matches, number matches before customer matches, the 5-item cap, no results from another workspace, and a regex-character term.
+
+## Follow-up: number matched anywhere in `/search`
+
+Commit **`1038d3e`**. In the top bar, the invoice number is now matched anywhere in it (contains, case-insensitive), not only at the start. Numbers that start with the term still come first, then numbers that contain it, then customer matches, with 5 at most. "0600" now finds INV-0600. The test checks this order, and that a number that only contains the term comes after the starts-with matches even when its due date is later. Tests: 161/161 pass.
