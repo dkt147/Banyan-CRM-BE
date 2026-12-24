@@ -65,7 +65,10 @@ Charlotte and Jojo report pages that sometimes don't load.
 
 - Check what you can: Render logs and metrics if you have access (restarts, memory, response times, 5xx, 429), the rate limiter (300 requests a minute per user), and slow endpoints (the dashboard, `/invoices` with search, `/search`).
 - Report the findings and fix what's in the backend: slow queries without indexes, 429s from normal use, crashes.
-- If the Render plan sleeps or restarts often, say so in the reply. The account owner decides on the plan.
+- **Everything runs on free tiers** (Render, MongoDB Atlas, Vercel). Render free instances sleep after about 15 minutes idle, so the first request takes 30–60 seconds or times out. That is the most likely cause.
+  - `GET /health` should answer fast and not touch the database.
+  - Report anything else that makes it worse, such as the Atlas free-tier connection limit or slow queries.
+  - Don't change plans: the account owner decides.
 - The frontend now retries page loads (GET only) twice after a network error, a 502/503/504 or a 429.
 
 ## Frontend changes already pushed (for your information)
