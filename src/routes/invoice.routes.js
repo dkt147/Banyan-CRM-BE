@@ -9,6 +9,8 @@ import { Payment } from "../models/Payment.js";
 import { AppError } from "../utils/AppError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { REVENUE_TYPE_KEYS } from "../utils/revenueTypes.js";
+import { invoicePdf } from "../services/invoicePdf.service.js";
+import mongoose from "mongoose";
 
 const r = Router();
 r.use(requireAuth);
@@ -17,6 +19,22 @@ r.use(requireAuth);
 r.post("/:id/payment-link", createInvoicePaymentLink);
 r.patch("/:id/pay", c.markPaid);
 r.post("/mark-overdue", c.overdue);
+// Invoice / receipt PDF, shown inline (25 Dec, item 2).
+r.get(
+  "/:id/pdf",
+  asyncHandler(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) throw new AppError("Invoice not found.", 404, "NOT_FOUND");
+    const pdf = await invoicePdf(req.workspaceId, req.params.id);
+    if (!pdf) throw new AppError("Invoice not found.", 404, "NOT_FOUND");
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="${pdf.fileName}"`,
+      "Content-Length": String(pdf.buffer.length),
+      "Cache-Control": "private, no-store",
+    });
+    res.end(pdf.buffer);
+  }),
+);
 
 // Xero sale type (9 Dec, A2): one of the 8 types, or null / "" for "Automatic".
 function checkRevenueType(req, _res, next) {

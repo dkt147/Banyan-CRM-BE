@@ -26,8 +26,9 @@ import * as promptsWaitlist from "../migrations/20261208-prompts-waitlist.js";
 import * as round20261209 from "../migrations/20261209-round.js";
 import * as emailCopyAddresses from "../migrations/20261216-email-copy-addresses.js";
 import * as gmailInternalRepair from "../migrations/20261218-gmail-internal-repair.js";
+import * as transactionalProduct from "../migrations/20261225-transactional-product.js";
 
-const MIGRATIONS = [phase1, wpRoomBookings, crmFeedback, dayPassPurchases, creditsLoyalty, dayPassesDates, notesTagsBirthdays, stageFollowUps, venueHireStages, membershipPlans, planDescriptions, personCredits, promptsWaitlist, round20261209, emailCopyAddresses, gmailInternalRepair];
+const MIGRATIONS = [phase1, wpRoomBookings, crmFeedback, dayPassPurchases, creditsLoyalty, dayPassesDates, notesTagsBirthdays, stageFollowUps, venueHireStages, membershipPlans, planDescriptions, personCredits, promptsWaitlist, round20261209, emailCopyAddresses, gmailInternalRepair, transactionalProduct];
 
 const args = new Set(process.argv.slice(2));
 const apply = args.has("--apply");
@@ -64,5 +65,6 @@ async function main() {
 }
 
 main()
-  .catch((error) => { console.error("[migrate] failed:", error.message); process.exitCode = 1; })
+  // Never print a connection string (with its password) if the driver quotes it in an error.
+  .catch((error) => { console.error("[migrate] failed:", String(error.message).replace(/mongodb(\+srv)?:\/\/[^\s"']+/gi, "mongodb://***")); process.exitCode = 1; })
   .finally(() => mongoose.disconnect());

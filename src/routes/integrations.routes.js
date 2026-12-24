@@ -8,6 +8,7 @@ import { gmailDiagnostics } from "../services/gmailDiagnostics.service.js";
 import { ensureEventbriteWebhook, eventbriteStatus, syncEventbrite } from "../services/eventbriteSync.service.js";
 import { resourceRouter } from "./resource.routes.js";
 import { getXeroSettings, listXeroAccounts, updateXeroSettings } from "../services/xeroSettings.service.js";
+import { getXeroPaymentSettings, listXeroBankAccounts, updateXeroPaymentSettings } from "../services/xeroPayments.service.js";
 import { writeAudit } from "../utils/audit.js";
 import { resourceRegistry } from "../utils/resourceRegistry.js";
 import {
@@ -73,6 +74,28 @@ r.get(
   asyncHandler(async (req, res) =>
     res.json({ success: true, data: await listXeroAccounts(req.workspaceId, { fresh: String(req.query.fresh) === "true" }) }),
   ),
+);
+// Paid desk sales to Xero (25 Dec, item 6): off by default; bank account per payment method.
+r.get(
+  "/xero/payment-settings",
+  requireAuth,
+  asyncHandler(async (req, res) => res.json({ success: true, data: await getXeroPaymentSettings(req.workspaceId) })),
+);
+r.patch(
+  "/xero/payment-settings",
+  requireAuth,
+  requirePermission("workspace.manage"),
+  asyncHandler(async (req, res) => {
+    const { before, after } = await updateXeroPaymentSettings(req.workspaceId, req.body || {});
+    await writeAudit(req, { action: "xero_payment_settings.update", entityType: "workspace", entityId: req.workspaceId, before, after });
+    res.json({ success: true, data: after });
+  }),
+);
+// Read-only: the Xero bank accounts to choose from.
+r.get(
+  "/xero/bank-accounts",
+  requireAuth,
+  asyncHandler(async (req, res) => res.json({ success: true, data: await listXeroBankAccounts(req.workspaceId) })),
 );
 // Pull invoices made in Xero into the CRM (26 Nov, E). Read-only towards Xero.
 r.post(

@@ -9,7 +9,6 @@ export const PRODUCT_TYPES = [
   "membership",
   "private_office",
   "venue_hire",
-  "transactional",
   "meeting_room",
   "day_pass",
   "day_pass_package",
@@ -22,7 +21,14 @@ export const PRODUCT_TYPES = [
   "podcast",
   "other",
 ];
-const productTypes = z.enum(PRODUCT_TYPES);
+// "transactional" is a pipeline, not a product (25 Dec, item 3): old deals were moved to day_pass.
+export const TRANSACTIONAL_PRODUCT_MESSAGE = "Choose the product, e.g. Day pass; the pipeline is Transactional.";
+const productTypes = z.string().superRefine((value, ctx) => {
+  if (value === "transactional")
+    ctx.addIssue({ code: "custom", message: TRANSACTIONAL_PRODUCT_MESSAGE, params: { code: "INVALID_PRODUCT_TYPE" } });
+  else if (!PRODUCT_TYPES.includes(value))
+    ctx.addIssue({ code: "custom", message: `Unknown product. Use one of: ${PRODUCT_TYPES.join(", ")}.`, params: { code: "INVALID_PRODUCT_TYPE" } });
+});
 
 export const createDealSchema = z.object({
   title: z.string().trim().min(2, "Deal title is required").max(200),

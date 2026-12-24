@@ -16,7 +16,7 @@ import { buildMime, htmlToText, toGmailRaw } from "../utils/mail.js";
 import { getProviderAccessToken, providerJson } from "./providerApi.service.js";
 
 /** Sends; returns { id, threadId, from } from Gmail, or false when Gmail isn't connected. */
-export async function sendWorkspaceEmail(workspaceId, { to, cc, bcc, subject, text, html, label = "Gmail send" }) {
+export async function sendWorkspaceEmail(workspaceId, { to, cc, bcc, subject, text, html, attachments, label = "Gmail send" }) {
   const integration = await Integration.findOne({ workspaceId, provider: "gmail", status: "connected" }).lean();
   if (!integration) return false;
   const token = await getProviderAccessToken(workspaceId, "gmail");
@@ -26,7 +26,7 @@ export async function sendWorkspaceEmail(workspaceId, { to, cc, bcc, subject, te
     {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ raw: toGmailRaw(buildMime({ to, from, cc, bcc, subject, text, html })) }),
+      body: JSON.stringify({ raw: toGmailRaw(buildMime({ to, from, cc, bcc, subject, text, html, attachments })) }),
     },
     label,
   );
@@ -36,7 +36,7 @@ export async function sendWorkspaceEmail(workspaceId, { to, cc, bcc, subject, te
 const personName = (c) => `${c?.firstName || ""} ${c?.lastName || ""}`.trim();
 
 /** Saves a sent email as the composer does. Never throws; returns the Message or null. */
-export async function recordOutboundEmail(workspaceId, { sent, contact, to, subject, text, html, trigger, automatic = true, senderName = "Banyan Workspace", copiedTo = null, copyMode = null }) {
+export async function recordOutboundEmail(workspaceId, { sent, contact, to, subject, text, html, trigger, automatic = true, senderName = "Banyan Workspace", copiedTo = null, copyMode = null, attachmentNames = null }) {
   try {
     const sentAt = new Date();
     const threadId = sent?.threadId || sent?.id;
@@ -76,6 +76,7 @@ export async function recordOutboundEmail(workspaceId, { sent, contact, to, subj
         // Copy of customer emails (9 Dec, B).
         copiedTo,
         copyMode,
+        ...(attachmentNames?.length ? { attachments: attachmentNames } : {}),
       },
     });
   } catch (error) {
@@ -86,14 +87,15 @@ export async function recordOutboundEmail(workspaceId, { sent, contact, to, subj
 
 /** Customer email: send, then save it on the contact's Emails tab. Same return as sendWorkspaceEmail. */
 // automatic: false for emails staff chose to send (suggested messages, 8 Dec).
-export async function sendCustomerEmail(workspaceId, { contact, to, subject, text, html, label, trigger, automatic = true, senderName }) {
+export async function sendCustomerEmail(workspaceId, { contact, to, subject, text, html, attachments, label, trigger, automatic = true, senderName }) {
   const copy = await emailCopyFor(workspaceId, { to, automatic });
-  const sent = await sendWorkspaceEmail(workspaceId, { to, subject, text, html, label, ...(copy ? { [copy.mode]: copy.addresses.join(", ") } : {}) });
+  const sent = await sendWorkspaceEmail(workspaceId, { to, subject, text, html, attachments, label, ...(copy ? { [copy.mode]: copy.addresses.join(", ") } : {}) });
   if (sent)
     sent.message = await recordOutboundEmail(workspaceId, {
       sent, contact, to, subject, text, html, trigger, automatic, ...(senderName ? { senderName } : {}),
       // copiedTo: a comma-separated list since 16 Dec (one address before).
       copiedTo: copy ? copy.addresses.join(", ") : null, copyMode: copy?.mode || null,
+      attachmentNames: (attachments || []).map((a) => a.filename),
     });
   return sent;
 }

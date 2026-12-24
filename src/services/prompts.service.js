@@ -31,6 +31,7 @@ import { hkParts, hkToday } from "../utils/hkTime.js";
 import { htmlToText, looksLikeHtml } from "../utils/mail.js";
 import { companyCredits, contactCredits } from "./credits.service.js";
 import { sendCustomerEmail } from "./mail.service.js";
+import { invoicePdf } from "./invoicePdf.service.js";
 import { renderString, templateValues } from "./template.service.js";
 import { conversationForContact, parseSendBody, sendViaMeta, templateText, whatsappConfigured } from "./whatsapp.service.js";
 
@@ -832,6 +833,22 @@ export async function updatePrompt(workspaceId, id, user, body = {}) {
 
 const sending = new Set();
 /** POST /prompts/:id/send: optional edits, then send by the prompt's channel. */
+/**
+ * 25 Dec, item 2: a payment_receipt email carries the invoice as a PDF when data.invoiceId is an
+ * invoice in the workspace. A PDF failure is logged and the email goes without it.
+ */
+export async function receiptAttachments(workspaceId, prompt) {
+  const invoiceId = prompt?.data?.invoiceId;
+  if (prompt?.kind !== "payment_receipt" || !invoiceId || !mongoose.isValidObjectId(String(invoiceId))) return [];
+  try {
+    const pdf = await invoicePdf(workspaceId, invoiceId);
+    return pdf ? [{ filename: pdf.fileName, contentType: "application/pdf", content: pdf.buffer }] : [];
+  } catch (error) {
+    console.error("[prompts] receipt PDF failed; sending without it:", error.message);
+    return [];
+  }
+}
+
 export async function sendPrompt(workspaceId, id, user, body = {}) {
   const key = String(id);
   if (sending.has(key)) throw new AppError("This suggestion is already being sent.", 409, "PROMPT_CLOSED");
@@ -849,8 +866,9 @@ export async function sendPrompt(workspaceId, id, user, body = {}) {
       if (!String(prompt.subject || "").trim()) throw new AppError("Add a subject before sending.", 400, "SUBJECT_REQUIRED");
       if (!String(prompt.body || "").trim()) throw new AppError("Add a message before sending.", 400, "BODY_REQUIRED");
       const isHtml = looksLikeHtml(prompt.body);
+      const attachments = await receiptAttachments(workspaceId, prompt);
       const sent = await sendCustomerEmail(workspaceId, {
-        contact, to: contact.email, subject: prompt.subject,
+        contact, to: contact.email, subject: prompt.subject, attachments,
         ...(isHtml ? { html: prompt.body } : { text: prompt.body }),
         label: "Gmail suggested message", trigger: `prompt_${prompt.kind}`, automatic: false, senderName: user?.name || "Banyan Workspace",
       });

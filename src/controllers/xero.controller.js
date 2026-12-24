@@ -10,6 +10,7 @@ import {
   isoDateOnly,
 } from "../services/providerApi.service.js";
 import { resolveAccountCode, resolveRevenueType, xeroAccountSettings } from "../services/xeroSettings.service.js";
+import { getXeroPaymentSettings, paidInvoiceMethod, paymentAccountFor } from "../services/xeroPayments.service.js";
 
 const XERO_API = "https://api.xero.com/api.xro/2.0";
 
@@ -44,7 +45,7 @@ async function xeroRequest(workspaceId, method, path, body) {
 }
 
 function xeroValidationError(result) {
-  const record = result?.Invoices?.[0] || result?.Contacts?.[0];
+  const record = result?.Invoices?.[0] || result?.Contacts?.[0] || result?.Payments?.[0];
   const errors = record?.ValidationErrors || result?.ValidationErrors || [];
   return errors
     .map((item) => item.Message)
@@ -117,12 +118,23 @@ export const syncXeroInvoice = asyncHandler(async (req, res) => {
       "XERO_INVOICE_CANCELLED",
     );
   }
+  // Paid desk sales (25 Dec, item 6): only when workspace.settings.xero.paidInvoiceSync is on, and only
+  // with a bank account mapped for the method. Checked before anything is sent to Xero.
+  let paidPath = null;
   if (invoice.status === "paid") {
-    throw new AppError(
-      "Paid invoices need a separate Xero payment/reconciliation flow; this endpoint only syncs draft invoices.",
-      409,
-      "XERO_PAID_INVOICE_REQUIRES_RECONCILIATION",
-    );
+    const paymentSettings = await getXeroPaymentSettings(req.workspaceId);
+    if (!paymentSettings.paidInvoiceSync) {
+      throw new AppError(
+        "Sending paid invoices to Xero is switched off. Only unpaid invoices can be sent for now.",
+        409,
+        "XERO_PAID_INVOICE_REQUIRES_RECONCILIATION",
+      );
+    }
+    if (invoice.metadata?.xeroPaymentId) {
+      throw new AppError("This invoice and its payment are already in Xero.", 409, "XERO_PAYMENT_ALREADY_SYNCED");
+    }
+    const method = await paidInvoiceMethod(invoice);
+    paidPath = { method, account: paymentAccountFor(method, paymentSettings) };
   }
 
   // Sales account per type of sale (9 Dec, A2): resolved before anything is sent to Xero.
@@ -137,6 +149,7 @@ export const syncXeroInvoice = asyncHandler(async (req, res) => {
   );
   const existingXeroInvoiceId =
     invoice.metadata?.xeroInvoiceId || invoice.externalId || "";
+  const paidDate = isoDateOnly(invoice.paidAt || new Date());
   const lineItem = {
     Description: String(
       invoice.description || invoice.invoiceNumber || "Banyan services",
@@ -156,24 +169,27 @@ export const syncXeroInvoice = asyncHandler(async (req, res) => {
     Type: "ACCREC",
     Contact: { ContactID: xeroContactId },
     Date: isoDateOnly(invoice.createdAt || new Date()),
-    ...(invoice.dueAt ? { DueDate: isoDateOnly(invoice.dueAt) } : {}),
+    ...(invoice.dueAt ? { DueDate: isoDateOnly(invoice.dueAt) } : paidPath ? { DueDate: paidDate } : {}),
     ...(invoice.invoiceNumber
       ? { InvoiceNumber: invoice.invoiceNumber.slice(0, 255) }
       : {}),
     CurrencyCode: String(invoice.currency || "HKD").toUpperCase(),
     LineAmountTypes: noTax ? "NoTax" : "Exclusive",
     LineItems: [lineItem],
-    // Keep synced invoices in draft status to avoid issuing them without client approval.
-    Status: "DRAFT",
+    // Unpaid invoices stay drafts in Xero, so nothing is issued without approval. A paid desk sale is
+    // AUTHORISED, because Xero only takes a payment against an approved invoice.
+    Status: paidPath ? "AUTHORISED" : "DRAFT",
     ...(invoice._id
       ? { Reference: `Banyan invoice ${invoice._id}`.slice(0, 255) }
       : {}),
   };
   if (existingXeroInvoiceId) xeroInvoice.InvoiceID = existingXeroInvoiceId;
 
-  const result = await xeroRequest(req.workspaceId, "POST", "/Invoices", {
-    Invoices: [xeroInvoice],
-  });
+  // A paid invoice whose earlier send created the AUTHORISED invoice but not the payment: only retry the payment.
+  const retryPaymentOnly = Boolean(paidPath && existingXeroInvoiceId && invoice.metadata?.xeroStatus === "AUTHORISED");
+  const result = retryPaymentOnly
+    ? { Invoices: [{ InvoiceID: existingXeroInvoiceId, InvoiceNumber: invoice.metadata?.xeroInvoiceNumber || invoice.invoiceNumber, Status: "AUTHORISED" }] }
+    : await xeroRequest(req.workspaceId, "POST", "/Invoices", { Invoices: [xeroInvoice] });
   const returnedInvoice = result?.Invoices?.[0];
   if (returnedInvoice?.HasErrors || !returnedInvoice?.InvoiceID) {
     throw new AppError(
@@ -193,7 +209,7 @@ export const syncXeroInvoice = asyncHandler(async (req, res) => {
     xeroInvoiceId: returnedInvoice.InvoiceID,
     xeroInvoiceNumber:
       returnedInvoice.InvoiceNumber || invoice.invoiceNumber || "",
-    xeroStatus: returnedInvoice.Status || "DRAFT",
+    xeroStatus: returnedInvoice.Status || (paidPath ? "AUTHORISED" : "DRAFT"),
     xeroSyncedAt: new Date(),
     xeroAccountCode: accountCode,
     xeroRevenueType: revenueType,
@@ -201,16 +217,50 @@ export const syncXeroInvoice = asyncHandler(async (req, res) => {
   invoice.markModified("metadata");
   await invoice.save();
 
+  let payment = null;
+  if (paidPath) {
+    const paymentResult = await xeroRequest(req.workspaceId, "PUT", "/Payments", {
+      Payments: [{
+        Invoice: { InvoiceID: returnedInvoice.InvoiceID },
+        Account: paidPath.account,
+        Date: paidDate,
+        Amount: Number(invoice.total || 0),
+        Reference: `Banyan ${paidPath.method}`.slice(0, 255),
+      }],
+    }).catch((error) => ({ error }));
+    const returnedPayment = paymentResult?.Payments?.[0];
+    if (paymentResult?.error || returnedPayment?.HasErrors || !returnedPayment?.PaymentID) {
+      const detail = paymentResult?.error?.message || xeroValidationError(paymentResult) || "Xero did not return a PaymentID.";
+      throw new AppError(
+        `The invoice is in Xero, but the payment couldn't be recorded: ${detail} Send it again to retry the payment.`,
+        502,
+        "XERO_PAYMENT_SYNC_FAILED",
+        { xeroInvoiceId: returnedInvoice.InvoiceID },
+      );
+    }
+    payment = { xeroPaymentId: returnedPayment.PaymentID, method: paidPath.method, account: paidPath.account.Code || paidPath.account.AccountID };
+    invoice.metadata = {
+      ...invoice.metadata,
+      xeroPaymentId: returnedPayment.PaymentID,
+      xeroPaymentMethod: paidPath.method,
+      xeroPaymentAccount: payment.account,
+      xeroPaymentSyncedAt: new Date(),
+    };
+    invoice.markModified("metadata");
+    await invoice.save();
+  }
+
   return res.json({
     success: true,
     data: {
       invoiceId: invoice._id,
       xeroInvoiceId: returnedInvoice.InvoiceID,
       xeroInvoiceNumber: returnedInvoice.InvoiceNumber || null,
-      xeroStatus: returnedInvoice.Status || "DRAFT",
+      xeroStatus: invoice.metadata.xeroStatus,
       syncedAt: invoice.metadata.xeroSyncedAt,
       accountCode,
       revenueType,
+      payment,
     },
   });
 });

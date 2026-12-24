@@ -10,7 +10,7 @@ import { PipelineStage } from "../models/PipelineStage.js";
 import { Workspace } from "../models/Workspace.js";
 import { Booking } from "../models/Booking.js";
 import { Message } from "../models/Message.js";
-import { env } from "../config/env.js";
+import { effectiveCapacity } from "../services/capacity.service.js";
 export const overview = asyncHandler(async (req, res) => {
   const w = req.workspaceId;
   const [pipeline, openDeals, tasks, unread, invoices, memberships, loyalty] =
@@ -369,8 +369,8 @@ export const complete = asyncHandler(async (req, res) => {
     ? Math.round(((openPipelineValue - previousPipelineValue) / previousPipelineValue) * 100)
     : null;
 
-  const deskCapacity = env.DASHBOARD_DESK_CAPACITY > 0 ? env.DASHBOARD_DESK_CAPACITY : null;
-  const officeCapacity = env.DASHBOARD_OFFICE_CAPACITY > 0 ? env.DASHBOARD_OFFICE_CAPACITY : null;
+  // 25 Dec: the workspace setting first (Settings -> Desk and office capacity), then env.
+  const { desks: deskCapacity, offices: officeCapacity } = await effectiveCapacity(workspaceId);
   let occupiedDesks = 0;
   let occupiedOffices = 0;
   for (const membership of activeMemberships) {
@@ -381,10 +381,11 @@ export const complete = asyncHandler(async (req, res) => {
   }
   const deskPercent = deskCapacity ? Math.min(100, Math.round((occupiedDesks / deskCapacity) * 100)) : null;
   const officePercent = officeCapacity ? Math.min(100, Math.round((occupiedOffices / officeCapacity) * 100)) : null;
-  const hasAnyCapacity = Boolean(deskCapacity && officeCapacity);
-  const occupiedTotal = occupiedDesks + occupiedOffices;
+  const hasAnyCapacity = Boolean(deskCapacity || officeCapacity);
+  // Overall: only the capacities that are set (and what occupies them) count.
+  const occupiedTotal = (deskCapacity ? occupiedDesks : 0) + (officeCapacity ? occupiedOffices : 0);
   const capacityTotal = (deskCapacity || 0) + (officeCapacity || 0);
-  const overallOccupancyPercent = deskCapacity && officeCapacity && capacityTotal ? Math.min(100, Math.round((occupiedTotal / capacityTotal) * 100)) : null;
+  const overallOccupancyPercent = capacityTotal ? Math.min(100, Math.round((occupiedTotal / capacityTotal) * 100)) : null;
 
   const renewals = renewalMemberships.reduce((sum, item) => sum + Number(item.monthlyValue || 0), 0);
   const [awaitingInvoiceCount, overdueInvoiceCount, awaitingInvoiceAggregate] = invoiceCounts;

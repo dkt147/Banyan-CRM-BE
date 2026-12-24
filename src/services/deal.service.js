@@ -9,6 +9,14 @@ import { AppError } from "../utils/AppError.js";
 import { createdRangeFilter } from "../utils/createdRange.js";
 import { recordUpdate } from "./changeLog.service.js";
 import { effectiveFollowUp, followUpDueAt } from "../utils/stageFollowUp.js";
+import { escapeRegex } from "../utils/phone.js";
+import { TRANSACTIONAL_PRODUCT_MESSAGE } from "../validators/deal.validators.js";
+
+/** "transactional" is the pipeline, not a product (25 Dec, item 3). */
+function rejectTransactionalProduct(payload) {
+  if (payload && String(payload.productType ?? "").trim().toLowerCase() === "transactional")
+    throw new AppError(TRANSACTIONAL_PRODUCT_MESSAGE, 400, "INVALID_PRODUCT_TYPE");
+}
 
 /** Timeline title for a deal save (26 Nov, B1). */
 export function dealUpdateSubject(changes, before) {
@@ -40,8 +48,8 @@ export async function listDeals(workspaceId, q = {}) {
   }
   if (q.search)
     filter.$or = [
-      { title: { $regex: q.search, $options: "i" } },
-      { source: { $regex: q.search, $options: "i" } },
+      { title: { $regex: escapeRegex(String(q.search)), $options: "i" } },
+      { source: { $regex: escapeRegex(String(q.search)), $options: "i" } },
     ];
   const created = createdRangeFilter(q);
   if (created) Object.assign(filter, created);
@@ -67,6 +75,7 @@ export async function getDeal(workspaceId, id) {
   return d;
 }
 export async function createDeal(workspaceId, userId, payload) {
+  rejectTransactionalProduct(payload);
   const [contact, pipeline, stage] = await Promise.all([
     Contact.findOne({ _id: payload.contactId, workspaceId }),
     Pipeline.findOne({ _id: payload.pipelineId, workspaceId }),
@@ -116,6 +125,7 @@ export async function createDeal(workspaceId, userId, payload) {
   return getDeal(workspaceId, d._id);
 }
 export async function updateDeal(workspaceId, userId, id, payload) {
+  rejectTransactionalProduct(payload);
   const d = await Deal.findOne({ _id: id, workspaceId });
   if (!d) throw new AppError("Deal not found", 404, "NOT_FOUND");
   const before = d.toObject({ depopulate: true });

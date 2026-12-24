@@ -49,12 +49,48 @@ export function encodeHeaderWord(value) {
 
 const b64Lines = (text) => Buffer.from(String(text), "utf8").toString("base64").replace(/.{76}/g, "$&\r\n");
 
+const b64Buffer = (buf) => Buffer.from(buf).toString("base64").replace(/.{76}/g, "$&\r\n");
+const safeFileName = (name) => String(name || "attachment").replace(/[\r\n"\\]/g, "").slice(0, 150) || "attachment";
+
 /**
  * Build an RFC 2822 message. Returns the raw string (callers base64url it for Gmail).
- * { to, from, cc, bcc, subject, text, html, headers: ["In-Reply-To: …"] }
+ * { to, from, cc, bcc, subject, text, html, headers: ["In-Reply-To: …"],
+ *   attachments: [{ filename, contentType, content: Buffer }] } (25 Dec: receipt PDF)
+ * With attachments the message is multipart/mixed: the body as before, then each file.
  */
-export function buildMime({ to, from, cc, bcc, subject, text, html, headers = [] }) {
-  const head = [
+export function buildMime({ attachments = [], ...rest }) {
+  const files = (attachments || []).filter((a) => a && a.content);
+  if (!files.length) return buildBody(rest);
+  const { to, from, cc, bcc, subject, text, html, headers = [] } = rest;
+  // The body part: the same text/plain or multipart/alternative a message without files has, minus the top headers.
+  const body = buildBody({ to, subject, text, html });
+  const bodyPart = body.slice(body.indexOf("MIME-Version: 1.0\r\n") + "MIME-Version: 1.0\r\n".length);
+  const boundary = `banyan_mixed_${crypto.randomBytes(12).toString("hex")}`;
+  return [
+    ...topHeaders({ to, from, cc, bcc, subject, headers }),
+    `Content-Type: multipart/mixed; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    bodyPart,
+    ...files.flatMap((f) => {
+      const name = safeFileName(f.filename);
+      const type = headerValue(f.contentType || "application/octet-stream", "content type");
+      return [
+        `--${boundary}`,
+        `Content-Type: ${type}; name="${name}"`,
+        `Content-Disposition: attachment; filename="${name}"`,
+        "Content-Transfer-Encoding: base64",
+        "",
+        b64Buffer(f.content),
+      ];
+    }),
+    `--${boundary}--`,
+    "",
+  ].join("\r\n");
+}
+
+function topHeaders({ to, from, cc, bcc, subject, headers = [] }) {
+  return [
     `To: ${headerValue(to, "to")}`,
     ...(cc ? [`Cc: ${headerValue(cc, "cc")}`] : []),
     ...(bcc ? [`Bcc: ${headerValue(bcc, "bcc")}`] : []),
@@ -63,6 +99,10 @@ export function buildMime({ to, from, cc, bcc, subject, text, html, headers = []
     `Subject: ${encodeHeaderWord(subject)}`,
     "MIME-Version: 1.0",
   ];
+}
+
+function buildBody({ to, from, cc, bcc, subject, text, html, headers = [] }) {
+  const head = topHeaders({ to, from, cc, bcc, subject, headers });
   if (!html) {
     return [...head, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", b64Lines(text || "")].join("\r\n");
   }
