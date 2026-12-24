@@ -81,3 +81,18 @@ Charlotte and Jojo report pages that sometimes don't load.
   - an "Open in Xero" link when `metadata.xeroInvoiceId`, `metadata.onlineInvoiceUrl` or a Xero `externalId` is set; otherwise "Not in Xero".
 - **Templates page:** every suggested-message category (`general_message`, `payment_receipt`, `daypass_feedback`, `follow_up`, `tour_followup` and so on) is in the category list, so staff can replace the built-in drafts.
 - **Workspace settings:** a "Desk and office capacity" card using item 1.
+
+## 6. Paid desk sales and Xero: prepare, don't switch on
+
+`POST /integrations/xero/invoices/:id/sync` refuses paid invoices, and desk payments are paid straight away, so cash, PayMe, FPS and card sales can't reach Xero today. The Invoices page now has a "Send to Xero" button, with a confirmation, for unpaid CRM invoices only.
+
+- Build the paid path behind a setting that is **off** by default (`workspace.settings.xero.paidInvoiceSync`):
+  1. create the invoice in Xero (AUTHORISED);
+  2. then create a Xero Payment against the bank account mapped to the method.
+- The mapping is `workspace.settings.xero.paymentAccounts: { cash, payme, fps, card, bank_transfer }`, each a Xero bank account code. Charlotte has to give these codes.
+- Add GET/PATCH for the mapping (`workspace.manage`). `GET /integrations/xero/bank-accounts` lists the Xero bank accounts (a read-only Xero call).
+- Never sync automatically: staff send each invoice with the button. **Don't run this against live Xero in tests.** Mock it.
+
+## Frontend added after this doc was first written
+
+- **Invoices page:** a "Send to Xero" button for unpaid CRM invoices that aren't in Xero yet. It asks for confirmation, then calls `POST /integrations/xero/invoices/:id/sync`.
