@@ -12,6 +12,16 @@ import { runXeroInvoiceSyncJob } from "./services/xeroInvoiceSync.service.js";
 import { runEventbriteSyncJob } from "./services/eventbriteSync.service.js";
 import { runPromptJobs } from "./services/prompts.service.js";
 import { runApplicationRetentionJob } from "./services/applications.service.js";
+// 25 Dec, item 5: log instead of crashing on a rejected promise nothing handled (Node would exit and
+// Render would restart the service, so every page fails for a minute). A thrown exception still exits
+// (the process may be in a bad state) but is logged first.
+process.on("unhandledRejection", (reason) => {
+  console.error("[process] unhandled rejection:", reason instanceof Error ? reason.stack || reason.message : reason);
+});
+process.on("uncaughtException", (error) => {
+  console.error("[process] uncaught exception, exiting:", error?.stack || error);
+  process.exit(1);
+});
 await connectDatabase();
 app.listen(env.PORT, () => {
   console.log(`Banyan API listening on ${env.PORT}`);

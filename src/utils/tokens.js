@@ -28,6 +28,18 @@ export function signRefreshToken(user, tokenId) {
 export function verifyAccessToken(token) {
   return jwt.verify(token, env.JWT_ACCESS_SECRET);
 }
+/**
+ * The user id of an access token we signed, even if it has expired (25 Dec, item 5). Only for keying
+ * the rate limit: requests are still authenticated by verifyAccessToken. null for anything else.
+ */
+export function accessTokenSubject(token) {
+  try {
+    const payload = jwt.verify(token, env.JWT_ACCESS_SECRET, { ignoreExpiration: true });
+    return payload?.type === "access" && payload.sub ? String(payload.sub) : null;
+  } catch {
+    return null;
+  }
+}
 export function verifyRefreshToken(token) {
   return jwt.verify(token, env.JWT_REFRESH_SECRET);
 }

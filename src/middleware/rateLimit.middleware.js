@@ -1,5 +1,5 @@
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
-import { verifyAccessToken } from "../utils/tokens.js";
+import { accessTokenSubject } from "../utils/tokens.js";
 
 /*
  * Rate limits (decision 2026-11-10: industry best practice).
@@ -22,15 +22,14 @@ function tooMany(code, message) {
   return (_req, res) => res.status(429).json({ success: false, code, message });
 }
 
+// An expired access token we signed still counts as that user (25 Dec, item 5). Access tokens last
+// 15 minutes; before, a page's burst of requests with an expired token fell into the anonymous per-IP
+// bucket (shared by the whole office, or by everyone when TRUST_PROXY_HOPS isn't set), could get 429
+// instead of 401, and then never refreshed its token. The 401 still comes from requireAuth.
 function tokenSubject(req) {
   const header = req.headers.authorization;
   if (!header?.startsWith("Bearer ")) return null;
-  try {
-    const payload = verifyAccessToken(header.slice(7));
-    return payload.type === "access" && payload.sub ? String(payload.sub) : null;
-  } catch {
-    return null;
-  }
+  return accessTokenSubject(header.slice(7));
 }
 
 const EXEMPT_PREFIXES = ["/api/v1/webhooks", "/api/v1/public", "/api/v1/health"];

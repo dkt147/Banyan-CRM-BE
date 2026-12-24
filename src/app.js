@@ -82,6 +82,16 @@ app.use(express.urlencoded({ extended: true, limit: "2mb" }));
 app.use(cookieParser());
 app.use(apiLimiter);
 app.use(morgan("dev"));
+// 25 Dec, item 5: a "[slow]" line for requests over 3 s (method, path without the query, status, time),
+// so slow pages can be found in the Render logs.
+app.use((req, res, next) => {
+  const started = process.hrtime.bigint();
+  res.on("finish", () => {
+    const ms = Number(process.hrtime.bigint() - started) / 1e6;
+    if (ms > 3000) console.warn(`[slow] ${req.method} ${req.originalUrl.split("?")[0]} ${res.statusCode} ${Math.round(ms)}ms`);
+  });
+  next();
+});
 app.get("/", (_req, res) =>
   res.json({
     success: true, 

@@ -44,6 +44,18 @@ test("unit: MIME with an attachment, PDF file names, PDF bytes", async () => {
   assert.equal(buf.subarray(0, 5).toString(), "%PDF-");
 });
 
+test("unit: import script reads and maps a CSV like the Member Import screen", async () => {
+  const { parseCsv, mapImportRows } = await import("../src/utils/csvImport.js");
+  const csv = '\uFEFFFull name;Email;Mobile;Plan;Start;Days left;Meeting room credits\n"Ada ""A"" Chan";ADA@x.test;;Hot desk;14/03/2026;9.5;2\n\nBo;;;;31/02/2026;x;\n';
+  const { headers, rows } = parseCsv(csv);
+  assert.deepEqual(headers, ["Full name", "Email", "Mobile", "Plan", "Start", "Days left", "Meeting room credits"]);
+  const { map, rows: mapped } = mapImportRows(headers, rows);
+  assert.deepEqual(Object.keys(map).sort(), ["dayPassDays", "email", "meetingRoomHours", "name", "phone", "plan", "startDate"]);
+  assert.deepEqual([mapped[0].row, mapped[0].problems, mapped[0].data.firstName, mapped[0].data.lastName, mapped[0].data.email, mapped[0].data.startDate, mapped[0].data.dayPassDays, mapped[0].data.meetingRoomHours],
+    [2, [], "Ada", '"A" Chan', "ada@x.test", "2026-03-14", 9.5, 2]);
+  assert.deepEqual(mapped[1].problems, ["Day pass days left isn't a number (whole or .5)", "No email or phone", "Start date not understood"]);
+});
+
 /* ---------- fakes ---------- */
 const realFetch = globalThis.fetch;
 const mail = [], whatsapp = [], outside = [];
@@ -338,4 +350,18 @@ test("6 paid desk sales to Xero: off by default, mapping, invoice AUTHORISED the
   assert.deepEqual(draft.map((q) => q.body.Invoices?.[0]?.Status || q.path), ["DRAFT"]);
   assert.equal(r.json.data.payment, null);
   assert.deepEqual(outside, [], "no other outside calls");
+});
+
+test("5 rate limit: an expired access token counts as its user (401, not 429); health shows uptime", { skip }, async () => {
+  const jwt = (await import("jsonwebtoken")).default;
+  const expired = jwt.sign({ sub: String(ids.admin), type: "access", workspaceId: String(ids.wsId) }, process.env.JWT_ACCESS_SECRET, { expiresIn: -10 });
+  const hit = (token) => realFetch(`${base}/contacts`, { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.status);
+  const expiredStatuses = [];
+  for (let i = 0; i < 70; i++) expiredStatuses.push(await hit(expired));
+  assert.deepEqual([...new Set(expiredStatuses)], [401], "70 requests with an expired token: all 401, so the client refreshes");
+  const forged = [];
+  for (let i = 0; i < 65; i++) forged.push(await hit("not-a-token"));
+  assert.equal(forged.at(-1), 429, "tokens we didn't sign still use the anonymous limit of 60");
+  const health = await (await realFetch(`${base}/health`)).json();
+  assert.ok(Number.isInteger(health.uptimeSeconds) && health.memoryMb > 0);
 });
